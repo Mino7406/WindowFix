@@ -12,8 +12,9 @@ namespace wf
     class HostClient
     {
     public:
-        // Loads the DLL into process `pid`. Must return at once; called at most once per Attach.
-        using LoadTap = void (*)(DWORD pid, ULONGLONG deadline);
+        // Starts loading the DLL into process `pid` and returns at once. False when that could not be started just now;
+        // Attach then asks again.
+        using LoadTap = bool (*)(DWORD pid, ULONGLONG deadline);
 
         HRESULT Attach(HWND taskbar, DWORD hostPid, DWORD timeoutMs, LoadTap loadTap);
         HRESULT Apply(const WfTaskbarAppearance& look);

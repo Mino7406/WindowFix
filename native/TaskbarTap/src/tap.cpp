@@ -27,8 +27,7 @@ namespace wf
             Painter painter;
             TaskbarServer server{painter};
             std::mutex lock;
-            bool serving = false;  // guarded by lock
-            bool watching = false; // guarded by lock
+            bool serving = false; // guarded by lock
 
             static Runtime& Get()
             {
@@ -119,16 +118,9 @@ namespace wf
                 const auto service = diagnostics.as<IVisualTreeService>();
                 const auto watcher = winrt::make<TreeWatcher>(diagnostics);
                 result = service->AdviseVisualTreeChange(watcher.as<IVisualTreeServiceCallback>().get());
-                if (SUCCEEDED(result))
-                    diagnostics.detach(); // kept for the life of Explorer
             }
             catch (...)
             {
-            }
-            if (FAILED(result))
-            {
-                const std::scoped_lock hold(runtime.lock);
-                runtime.watching = false; // the next connection may try again
             }
             runtime.painter.WatchFailed(FAILED(result));
             if (SUCCEEDED(apartment))
@@ -146,22 +138,26 @@ namespace wf
 
         void Start(IUnknown* site)
         {
+            // XAML reports changes only to its newest diagnostics object, and that object ends the reports when it is
+            // released. So it stays for the life of Explorer, even when something below fails.
+            site->AddRef();
             // The XAML runtime drops its own reference to the DLL. Our threads and handlers live as long as Explorer.
             HMODULE self = nullptr;
             winrt::check_bool(GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_PIN,
                 reinterpret_cast<LPCWSTR>(&ServeThread), &self));
 
             Runtime& runtime = Runtime::Get();
-            const std::scoped_lock hold(runtime.lock);
-            if (!runtime.serving)
-                runtime.serving = StartThread(ServeThread, nullptr);
-            if (runtime.watching)
-                return; // connected twice, for example after a slow first attempt
+            {
+                const std::scoped_lock hold(runtime.lock);
+                if (!runtime.serving)
+                    runtime.serving = StartThread(ServeThread, nullptr);
+            }
+            // Watch even when an earlier connection does already: that one, for example from a slow first attempt, gets
+            // no more reports. The painter knows the elements that are reported twice by their handle.
             winrt::com_ptr<IXamlDiagnostics> diagnostics;
-            winrt::check_hresult(site->QueryInterface(IID_PPV_ARGS(diagnostics.put())));
+            const HRESULT usable = site->QueryInterface(IID_PPV_ARGS(diagnostics.put()));
             runtime.painter.WatchFailed(false);
-            runtime.watching = StartThread(WatchThread, diagnostics.get());
-            if (runtime.watching)
+            if (SUCCEEDED(usable) && StartThread(WatchThread, diagnostics.get()))
                 diagnostics.detach(); // now owned by the thread
             else
                 runtime.painter.WatchFailed(true);

@@ -84,6 +84,7 @@ namespace wf
         {
             const std::scoped_lock hold(lock_);
             wanted_ = look;
+            ++request_;
             for (const auto& [id, thread] : threads_)
                 threads.push_back(thread.get());
         }
@@ -123,10 +124,12 @@ namespace wf
     void Painter::Refresh(UiThread& thread)
     {
         std::optional<WfTaskbarAppearance> wanted;
+        uint64_t request = 0;
         {
             const std::scoped_lock hold(lock_);
             thread.refreshQueued = false;
             wanted = wanted_;
+            request = request_;
         }
         for (auto at = thread.pieces.begin(); at != thread.pieces.end();)
         {
@@ -136,7 +139,7 @@ namespace wf
                 if (piece.removed)
                     Unpaint(piece);
                 else if (piece.onTaskbar)
-                    Paint(thread, at->first, piece, PlanBrush(piece.part, wanted));
+                    Paint(thread, at->first, piece, PlanBrush(piece.part, wanted), request);
             }
             catch (...)
             {
@@ -157,6 +160,8 @@ namespace wf
     {
         UiThread* thread = CurrentThread();
         const auto dispatcher = shape.Dispatcher();
+        if (!dispatcher)
+            return; // its UI thread is shutting down
         if (!thread || thread->dispatcher != dispatcher)
         {
             auto created = std::make_unique<UiThread>();
@@ -234,8 +239,30 @@ namespace wf
         QueueRefresh(thread);
     }
 
-    void Painter::Paint(UiThread& thread, uint64_t handle, Piece& piece, const BrushPlan& plan)
+    // Windows sets the fill a few times when the theme changes. Whoever does it far more often is another tool that puts
+    // its own fill back each time: let that one win instead of repainting Explorer for ever. The next request tries again.
+    bool Painter::MayCoverAgain(Piece& piece)
     {
+        constexpr int kMost = 20;
+        constexpr ULONGLONG kWithinMs = 2000;
+        if (piece.coveredAgain > kMost)
+            return false;
+        const ULONGLONG now = GetTickCount64();
+        if (now - piece.coveringSince > kWithinMs)
+        {
+            piece.coveringSince = now;
+            piece.coveredAgain = 0;
+        }
+        return ++piece.coveredAgain <= kMost;
+    }
+
+    void Painter::Paint(UiThread& thread, uint64_t handle, Piece& piece, const BrushPlan& plan, uint64_t request)
+    {
+        if (std::exchange(piece.request, request) != request)
+        {
+            piece.coveredAgain = 0;
+            piece.covered = true; // look below whether something lies on top
+        }
         if (plan.kind == BrushKind::Original)
         {
             Unpaint(piece);
@@ -246,7 +273,7 @@ namespace wf
             if (piece.plan != plan)
                 Tint(piece.brush, plan);
             piece.plan = plan;
-            if (std::exchange(piece.covered, false) && piece.shape.Fill() != piece.brush)
+            if (std::exchange(piece.covered, false) && piece.shape.Fill() != piece.brush && MayCoverAgain(piece))
             {
                 piece.overlay.Stop();
                 piece.overlay.Begin();

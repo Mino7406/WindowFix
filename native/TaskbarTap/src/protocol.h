@@ -34,7 +34,7 @@ namespace wf
     enum class Reply : LRESULT
     {
         Done = 1,
-        NotCurrentHost = 2,
+        NotCurrentHost = 2, // another host has attached since; nothing was changed
         Failed = 3,
     };
 

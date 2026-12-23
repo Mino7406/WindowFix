@@ -40,7 +40,10 @@ namespace wf
             winrt::event_token loaded{};  // set while waiting for the element to load
             bool onTaskbar = false;       // found inside a TaskbarFrame
             bool removed = false;         // left the tree; cleaned up on the next refresh
-            bool covered = false;         // Windows set the fill after us, so ours has to go on top again
+            bool covered = false;         // the fill was set after us, so ours may have to go on top again
+            uint64_t request = 0;         // the last one that was painted
+            ULONGLONG coveringSince = 0;
+            int coveredAgain = 0;         // times ours went on top again since then
             BrushPlan plan{};
             winrt::Windows::UI::Xaml::Media::Brush brush{nullptr};
             winrt::Windows::UI::Xaml::Media::Animation::Storyboard overlay{nullptr};
@@ -61,11 +64,13 @@ namespace wf
 
         void ShapeLoaded(UiThread& thread, uint64_t handle);
         void FillChanged(UiThread& thread, uint64_t handle);
-        void Paint(UiThread& thread, uint64_t handle, Piece& piece, const BrushPlan& plan);
+        void Paint(UiThread& thread, uint64_t handle, Piece& piece, const BrushPlan& plan, uint64_t request);
+        static bool MayCoverAgain(Piece& piece);
         static void Unpaint(Piece& piece);
 
         std::mutex lock_;
         std::optional<WfTaskbarAppearance> wanted_;            // guarded by lock_
+        uint64_t request_ = 0;                                 // counts the changes of wanted_; guarded by lock_
         std::map<DWORD, std::unique_ptr<UiThread>> threads_;   // guarded by lock_; never freed
         std::atomic<int> backgrounds_ = 0;
         std::atomic<bool> watchFailed_ = false;

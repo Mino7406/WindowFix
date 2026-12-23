@@ -89,10 +89,9 @@ namespace wf
                 }
             }
             if (needsTap && !loading)
-            {
-                loadTap(pid, deadline);
-                loading = true;
-            }
+                loading = loadTap(pid, deadline);
+            if (PidOf(taskbar) != pid)
+                return HRESULT_FROM_WIN32(ERROR_INVALID_WINDOW_HANDLE); // Explorer ended meanwhile
             if (GetTickCount64() >= deadline)
                 return kTimedOut;
             Sleep(15); // only while attaching, never longer than timeoutMs
@@ -155,7 +154,7 @@ namespace wf
         case Reply::Done:
             return S_OK;
         case Reply::NotCurrentHost:
-            return kNotReady;
+            return S_FALSE;
         default:
             return E_FAIL;
         }
