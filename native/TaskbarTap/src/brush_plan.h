@@ -29,8 +29,22 @@ namespace wf
     };
 
     // Element names used by the Windows 11 taskbar.
-    inline std::optional<Part> PartFromName(std::wstring_view) { return std::nullopt; }
+    constexpr std::optional<Part> PartFromName(std::wstring_view name)
+    {
+        if (name == L"BackgroundFill")
+            return Part::Background;
+        if (name == L"BackgroundStroke")
+            return Part::TopLine;
+        return std::nullopt;
+    }
 
     // `look` is empty while the original taskbar is wanted.
-    inline BrushPlan PlanBrush(Part, const std::optional<WfTaskbarAppearance>&) { return {}; }
+    constexpr BrushPlan PlanBrush(Part part, const std::optional<WfTaskbarAppearance>& look)
+    {
+        if (!look)
+            return {};
+        if (part == Part::TopLine)
+            return look->hideTopLine ? BrushPlan{BrushKind::Solid, 0} : BrushPlan{};
+        return {look->style == WfTaskbarStyle_Glass ? BrushKind::Acrylic : BrushKind::Solid, look->tintArgb};
+    }
 }

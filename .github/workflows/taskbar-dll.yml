@@ -89,8 +89,8 @@ jobs:
       fail-fast: false
       matrix:
         os: [windows-2022, windows-2025]
-        # medium: elevated WindowFix, normal Explorer. same: both at the same level.
-        target: [same, medium]
+        # --medium-target: elevated WindowFix, normal Explorer. Otherwise both run at the same level.
+        options: ['', '--medium-target']
     runs-on: ${{ matrix.os }}
     timeout-minutes: 10
     steps:
@@ -100,8 +100,7 @@ jobs:
           path: out
       - run: |
           [Environment]::OSVersion.Version.ToString()
-          $options = if ('${{ matrix.target }}' -eq 'medium') { @('--medium-target') } else { @() }
-          out/integration_tests.exe @options
+          out/integration_tests.exe ${{ matrix.options }}
           exit $LASTEXITCODE
 
   package:
