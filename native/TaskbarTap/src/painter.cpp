@@ -29,8 +29,13 @@ namespace wf
                 return;
             }
             const auto acrylic = brush.as<AcrylicBrush>();
+            const double strength = (plan.argb >> 24) / 255.0;
             acrylic.TintColor(ColorOf(plan.argb | 0xFF000000));
-            acrylic.TintOpacity((plan.argb >> 24) / 255.0);
+            acrylic.TintOpacity(strength);
+            // The tint alone only changes the hue, so black would do nothing. This part makes it darker or brighter. Left
+            // alone, as for glass, Windows picks a value that also evens out the background.
+            if (plan.kind == BrushKind::Blur)
+                acrylic.TintLuminosityOpacity(strength);
             acrylic.FallbackColor(ColorOf(plan.argb));
         }
 
@@ -43,8 +48,6 @@ namespace wf
             {
                 AcrylicBrush acrylic;
                 acrylic.BackgroundSource(AcrylicBackgroundSource::Backdrop);
-                if (plan.kind == BrushKind::Blur)
-                    acrylic.TintLuminosityOpacity(0.0);
                 brush = acrylic;
             }
             Tint(brush, plan);
@@ -86,6 +89,9 @@ namespace wf
             // Shell_TrayWnd on the main monitor, Shell_SecondaryTrayWnd on the others.
             return std::wstring_view(name).ends_with(L"TrayWnd");
         }
+
+        // On taskbar windows whose background is known. Goes away with the window.
+        constexpr wchar_t kFound[] = L"WindowFixTaskbar.Found";
     }
 
     ServerState Painter::State()
@@ -109,15 +115,16 @@ namespace wf
     {
         if (!IsTaskbar(taskbar))
             return Reply::NoSuchTaskbar;
-        if (unknownTaskbar_)
-            return Reply::Failed; // it might be this one
+        bool changed = false;
         {
             const std::scoped_lock hold(lock_);
-            if (!looks_.SetOne(taskbar, look))
-                return Reply::Done;
+            changed = looks_.SetOne(taskbar, look);
         }
-        QueueRefreshes();
-        return Reply::Done;
+        // A stray background might be the one of this taskbar. The refresh looks for its window again.
+        const bool unsure = strays_ > 0 && !GetPropW(taskbar, kFound);
+        if (changed || unsure)
+            QueueRefreshes();
+        return unsure ? Reply::Failed : Reply::Done;
     }
 
     void Painter::QueueRefreshes()
@@ -177,7 +184,11 @@ namespace wf
                 if (piece.removed)
                     Unpaint(piece);
                 else if (piece.onTaskbar)
+                {
+                    if (!piece.taskbar)
+                        FindTaskbar(piece);
                     Paint(thread, at->first, piece, PlanBrush(piece.part, looks.For(piece.taskbar)));
+                }
             }
             catch (...)
             {
@@ -218,17 +229,47 @@ namespace wf
             sources = sources_[GetCurrentThreadId()];
         }
         const XamlRoot root = shape.XamlRoot();
+        if (!root)
+            return nullptr;
         for (const auto& known : sources)
         {
-            const DesktopWindowXamlSource source = known.get();
-            const UIElement content = source ? source.Content() : nullptr;
-            if (!content || content.XamlRoot() != root)
-                continue;
-            HWND island = nullptr;
-            winrt::check_hresult(source.as<IDesktopWindowXamlSourceNative>()->get_WindowHandle(&island));
-            return GetAncestor(island, GA_ROOT);
+            try
+            {
+                const DesktopWindowXamlSource source = known.get();
+                const UIElement content = source ? source.Content() : nullptr;
+                if (!content || content.XamlRoot() != root)
+                    continue;
+                HWND island = nullptr;
+                winrt::check_hresult(source.as<IDesktopWindowXamlSourceNative>()->get_WindowHandle(&island));
+                const HWND window = GetAncestor(island, GA_ROOT);
+                return IsTaskbar(window) ? window : nullptr;
+            }
+            catch (...)
+            {
+                // A closed one must not hide the right one.
+            }
         }
         return nullptr;
+    }
+
+    // For a piece that is on a taskbar but does not know on which.
+    void Painter::FindTaskbar(Piece& piece)
+    {
+        try
+        {
+            piece.taskbar = TaskbarOf(piece.shape);
+        }
+        catch (...)
+        {
+            // It can still have the look for all.
+        }
+        if (piece.part != Part::Background)
+            return;
+        if (piece.taskbar)
+            SetPropW(piece.taskbar, kFound, reinterpret_cast<HANDLE>(1));
+        const bool stray = !piece.taskbar;
+        if (std::exchange(piece.stray, stray) != stray)
+            strays_ += stray ? 1 : -1;
     }
 
     void Painter::ShapeAdded(uint64_t handle, Part part, const Shape& shape)
@@ -283,15 +324,6 @@ namespace wf
             return;
         }
         piece.onTaskbar = true;
-        try
-        {
-            piece.taskbar = TaskbarOf(piece.shape);
-        }
-        catch (...)
-        {
-        }
-        if (!piece.taskbar)
-            unknownTaskbar_ = true;
         if (piece.part == Part::Background)
             ++backgrounds_;
         QueueRefresh(thread);
@@ -310,6 +342,8 @@ namespace wf
         piece.removed = true;
         if (std::exchange(piece.onTaskbar, false) && piece.part == Part::Background)
             --backgrounds_;
+        if (std::exchange(piece.stray, false))
+            --strays_;
         QueueRefresh(*thread);
     }
 

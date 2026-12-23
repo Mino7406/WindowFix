@@ -15,8 +15,9 @@ WindowFix.exe                                       explorer.exe
   Calls of a host that another one has replaced change nothing and return `S_FALSE`.
 - **Look:** our brush is laid over `Fill` as a finished animation. Windows' own value stays underneath and is never lost.
   A new look takes over from the old one directly, so the original does not show in between.
-- **Blur** is `AcrylicBrush` with `TintLuminosityOpacity` 0: the blurred background and the tint, without the layer that
-  evens out brightness. Windows shows the flat tint by itself when transparency effects are off or the battery is saved.
+- **Blur** is `AcrylicBrush` whose `TintLuminosityOpacity` equals its `TintOpacity`, which comes close to the tint simply
+  lying on the blurred background. Glass leaves that value to Windows, which also evens out how bright the background is.
+  Windows shows the flat tint by itself when transparency effects are off or the battery is saved.
 - **Single taskbars:** XAML reports the `DesktopWindowXamlSource` each taskbar is shown through. Its window belongs to
   `Shell_TrayWnd` or `Shell_SecondaryTrayWnd`, and that is how a shape finds the look meant for it (`looks.h`).
 

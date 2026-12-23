@@ -42,7 +42,8 @@ namespace wf
             winrt::Windows::UI::Xaml::Shapes::Shape shape{nullptr};
             winrt::event_token loaded{};  // set while waiting for the element to load
             bool onTaskbar = false;       // found inside a TaskbarFrame
-            HWND taskbar = nullptr;       // the window that frame is in
+            HWND taskbar = nullptr;       // the window that frame is in, null while unknown
+            bool stray = false;           // a background whose taskbar was looked for in vain
             bool removed = false;         // left the tree; cleaned up on the next refresh
             bool covered = false;         // the fill was set after us, so ours may have to go on top again
             ULONGLONG coveringSince = 0;
@@ -70,6 +71,7 @@ namespace wf
 
         void ShapeLoaded(UiThread& thread, uint64_t handle);
         void FillChanged(UiThread& thread, uint64_t handle);
+        void FindTaskbar(Piece& piece);
         HWND TaskbarOf(const winrt::Windows::UI::Xaml::Shapes::Shape& shape);
         void Paint(UiThread& thread, uint64_t handle, Piece& piece, const BrushPlan& plan);
         static void Cover(Piece& piece, const winrt::Windows::UI::Xaml::Media::Brush& brush);
@@ -82,6 +84,6 @@ namespace wf
         std::map<DWORD, std::unique_ptr<UiThread>> threads_; // guarded by lock_; never freed
         std::atomic<int> backgrounds_ = 0;
         std::atomic<bool> watchFailed_ = false;
-        std::atomic<bool> unknownTaskbar_ = false; // the window of some taskbar could not be found
+        std::atomic<int> strays_ = 0;
     };
 }

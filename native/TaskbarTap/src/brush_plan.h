@@ -19,7 +19,7 @@ namespace wf
         Original, // leave Windows' own brush alone
         Solid,
         Acrylic,
-        Blur, // acrylic without the layer that evens out how bright the background is
+        Blur, // acrylic that is as bright as the background and the tint make it
     };
 
     struct BrushPlan
