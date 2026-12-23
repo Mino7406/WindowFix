@@ -167,7 +167,7 @@ jobs:
       - id: test
         name: Real Explorer
         run: |
-          $options = if ('${{ matrix.mode }}' -eq 'effects') { @('--effects') } else { @() }
+          $options = @(if ('${{ matrix.mode }}' -eq 'effects') { '--effects' })
           out/explorer_tests.exe @options | Tee-Object -Variable log
           $code = $LASTEXITCODE
           $result = switch ($code) { 0 { 'passed' } 2 { 'not-tested' } default { 'failed' } }

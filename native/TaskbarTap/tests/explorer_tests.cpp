@@ -636,7 +636,12 @@ int wmain(int argc, wchar_t** argv)
     }
     if (argc == kHostArguments && std::wstring(argv[1]) == L"--host")
         return RunHost(argv + 2);
-    effects = argc > 1 && std::wstring(argv[1]) == L"--effects";
+    effects = argc == 2 && std::wstring(argv[1]) == L"--effects";
+    if (argc > 1 && !effects)
+    {
+        printf("unknown option: %ls\n", argv[1]);
+        return 1;
+    }
     if (effects) // most people have animations on as well, and our look is held by one
         SystemParametersInfoW(SPI_SETCLIENTAREAANIMATION, 0, reinterpret_cast<void*>(TRUE), SPIF_UPDATEINIFILE | SPIF_SENDCHANGE);
     BOOL animations = FALSE;
