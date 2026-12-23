@@ -30,7 +30,10 @@ namespace wf
             std::erase_if(own_, [](const auto& entry) { return !IsWindow(entry.first); });
             if (Same(For(taskbar), look))
                 return false;
-            own_[taskbar] = look;
+            if (Same(all_, look))
+                own_.erase(taskbar);
+            else
+                own_[taskbar] = look;
             return true;
         }
 
