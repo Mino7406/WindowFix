@@ -41,6 +41,8 @@ public interface ITaskbarEngine
     nint FindTaskbar();
     int Attach(nint taskbar, int hostPid, int timeoutMs);
     int Apply(TaskbarAppearance appearance);
+    /// <summary>One taskbar only, until the next <see cref="Apply"/>.</summary>
+    int ApplyTo(nint taskbar, TaskbarAppearance appearance);
     int Restore();
 }
 
@@ -67,5 +69,5 @@ public static class TaskbarControllers
     /// <summary>The controller the app uses. Creating it touches nothing; the DLL is only unpacked by the first apply.</summary>
     /// <param name="log">Gets one line per problem, from a background thread.</param>
     public static ITaskbarController CreateDefault(Action<string>? log = null) =>
-        new TaskbarController(new NativeTaskbarEngine(), SystemClock.Instance, Task.Delay, log);
+        new TaskbarController(new NativeTaskbarEngine(), new WindowsTaskbarSensor(log), SystemClock.Instance, Task.Delay, log);
 }

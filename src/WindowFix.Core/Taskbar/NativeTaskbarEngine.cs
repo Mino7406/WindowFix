@@ -23,6 +23,7 @@ internal sealed unsafe class NativeTaskbarEngine(Func<Stream?> openDll, string b
         public uint Size, Style, TintArgb, HideTopLine;
     }
 
+    /// <summary>A DLL that lacks one of these throws EntryPointNotFoundException here, before Explorer is touched.</summary>
     private sealed class Exports(nint module)
     {
         public readonly delegate* unmanaged[Stdcall]<uint*, int> GetVersion =
@@ -31,6 +32,8 @@ internal sealed unsafe class NativeTaskbarEngine(Func<Stream?> openDll, string b
             (delegate* unmanaged[Stdcall]<nint, uint, uint, int>)NativeLibrary.GetExport(module, "WfTaskbar_Attach");
         public readonly delegate* unmanaged[Stdcall]<NativeAppearance*, int> Apply =
             (delegate* unmanaged[Stdcall]<NativeAppearance*, int>)NativeLibrary.GetExport(module, "WfTaskbar_Apply");
+        public readonly delegate* unmanaged[Stdcall]<nint, NativeAppearance*, int> ApplyTo =
+            (delegate* unmanaged[Stdcall]<nint, NativeAppearance*, int>)NativeLibrary.GetExport(module, "WfTaskbar_ApplyTo");
         public readonly delegate* unmanaged[Stdcall]<int> Restore =
             (delegate* unmanaged[Stdcall]<int>)NativeLibrary.GetExport(module, "WfTaskbar_Restore");
     }
@@ -80,6 +83,13 @@ internal sealed unsafe class NativeTaskbarEngine(Func<Stream?> openDll, string b
         if (_dll is null) return NotReady;
         var native = ToNative(appearance);
         return _dll.Apply(&native);
+    }
+
+    public int ApplyTo(nint taskbar, TaskbarAppearance appearance)
+    {
+        if (_dll is null) return NotReady;
+        var native = ToNative(appearance);
+        return _dll.ApplyTo(taskbar, &native);
     }
 
     public int Restore() => _dll is null ? NotReady : _dll.Restore();

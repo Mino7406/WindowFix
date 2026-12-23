@@ -12,6 +12,7 @@ public sealed class TaskbarControllerTests : IDisposable
 
     private readonly FakeClock _clock = new();
     private readonly FakeTaskbarEngine _engine = new();
+    private readonly FakeTaskbarSensor _sensor = new();
     private readonly BlockingCollection<TaskbarResult> _completed = [];
     private readonly ConcurrentQueue<TimeSpan> _delays = [];
     private readonly TaskbarController _controller;
@@ -19,7 +20,7 @@ public sealed class TaskbarControllerTests : IDisposable
 
     public TaskbarControllerTests()
     {
-        _controller = new TaskbarController(_engine, _clock, ts =>
+        _controller = new TaskbarController(_engine, _sensor, _clock, ts =>
         {
             _delays.Enqueue(ts);
             _clock.Advance(ts);
@@ -34,7 +35,8 @@ public sealed class TaskbarControllerTests : IDisposable
         _completed.Dispose();
     }
 
-    private static TaskbarAppearance Look(uint tint) => new(TaskbarEffect.Color, tint, true);
+    /// <summary>Only the desktop look, no situation switched on.</summary>
+    private static TaskbarLooks Look(uint tint) => new() { Desktop = new() { Argb = tint }, TaskViewOpened = new() };
 
     private Task<TaskbarResult> Apply(uint tint) => _controller.ApplyAsync(Look(tint)).WaitAsync(Safety);
     private Task Restore() => _controller.RestoreAsync().WaitAsync(Safety);
@@ -247,7 +249,7 @@ public sealed class TaskbarControllerTests : IDisposable
     public async Task Problems_AreLoggedWithTheirCode_SuccessIsNot()
     {
         var log = new ConcurrentQueue<string>();
-        using var controller = new TaskbarController(_engine, _clock, _ => Task.CompletedTask, log.Enqueue);
+        using var controller = new TaskbarController(_engine, _sensor, _clock, _ => Task.CompletedTask, log.Enqueue);
         _engine.OnAttach = () => FakeTaskbarEngine.Fail;
         await controller.ApplyAsync(Look(1)).WaitAsync(Safety);
         Assert.Contains("attempt 1: attach 0x80004005", log);
@@ -265,7 +267,7 @@ public sealed class TaskbarControllerTests : IDisposable
     [Fact]
     public async Task Log_Throws_ControllerKeepsWorking()
     {
-        using var controller = new TaskbarController(_engine, _clock, _ => Task.CompletedTask, _ => throw new IOException());
+        using var controller = new TaskbarController(_engine, _sensor, _clock, _ => Task.CompletedTask, _ => throw new IOException());
         _engine.OnAttach = () => FakeTaskbarEngine.Fail;
 
         Assert.Equal(TaskbarResult.Failed, await controller.ApplyAsync(Look(1)).WaitAsync(Safety));
@@ -524,6 +526,328 @@ public sealed class TaskbarControllerTests : IDisposable
         _engine.OtherTool = false;
 
         Assert.Equal(TaskbarResult.Applied, RestartExplorer());
+    }
+
+    // ---- situations ----
+
+    private const nint Main = 100, Second = 200;
+    private const uint DesktopTint = 1, WindowTint = 5, MaximizedTint = 6, StartTint = 7, TaskViewTint = 8;
+
+    private static readonly TaskbarSituation Nothing = new(), Visible = new() { Visible = true },
+        Maximized = new() { Visible = true, Maximized = true }, Start = new() { Start = true }, TaskView = new() { TaskView = true };
+
+    private static TaskbarLooks Situations() => new()
+    {
+        Desktop = new() { Argb = DesktopTint },
+        VisibleWindow = new() { Enabled = true, Argb = WindowTint },
+        MaximizedWindow = new() { Enabled = true, Argb = MaximizedTint },
+        StartOpened = new() { Enabled = true, Argb = StartTint },
+        TaskViewOpened = new() { Enabled = true, Argb = TaskViewTint },
+    };
+
+    /// <summary>Applies all situations with nothing open yet and forgets the calls made so far.</summary>
+    private async Task ApplySituations()
+    {
+        Assert.Equal(TaskbarResult.Applied, await _controller.ApplyAsync(Situations()).WaitAsync(Safety));
+        NextCompleted();
+        _sensor.Raise((Main, Nothing), (Second, Nothing));
+        Assert.Equal(["Attach 100", "Apply 1"], _engine.Calls);
+        _engine.Forget();
+    }
+
+    private void WaitForCalls(params string[] expected)
+    {
+        Assert.True(SpinWait.SpinUntil(() => _engine.Calls.Count >= expected.Length, Safety), $"only [{string.Join(", ", _engine.Calls)}]");
+        Assert.Equal(expected, _engine.Calls);
+    }
+
+    /// <summary>Gives a wrong extra call the chance to show up.</summary>
+    private void AssertStaysAt(params string[] expected)
+    {
+        Thread.Sleep(100);
+        Assert.Equal(expected, _engine.Calls);
+    }
+
+    [Fact]
+    public async Task Situation_ChangesOnlyTheTaskbarOfItsMonitor()
+    {
+        await ApplySituations();
+
+        _sensor.Raise((Main, Nothing), (Second, Maximized));
+        WaitForCalls("ApplyTo 200 6");
+
+        _sensor.Raise((Main, Visible), (Second, Maximized));
+        WaitForCalls("ApplyTo 200 6", "ApplyTo 100 5");
+
+        _sensor.Raise((Main, Visible), (Second, Nothing));
+        WaitForCalls("ApplyTo 200 6", "ApplyTo 100 5", "ApplyTo 200 1");
+        Assert.Empty(_completed); // following situations is not an attempt the card has to report
+    }
+
+    [Fact]
+    public async Task Situation_SameLook_DoesNotCallTheEngine()
+    {
+        await ApplySituations();
+        _sensor.Raise((Main, Visible), (Second, Nothing));
+        WaitForCalls("ApplyTo 100 5");
+
+        _sensor.Raise((Main, Visible with { Search = true }), (Second, Nothing)); // search is switched off in these looks
+
+        AssertStaysAt("ApplyTo 100 5");
+    }
+
+    [Fact]
+    public async Task Situation_Burst_OnlyTheLastStateIsApplied()
+    {
+        await ApplySituations();
+        var gate = new Gate();
+        bool first = true;
+        _engine.OnApplyTo = (_, _) => { if (first) { first = false; gate.Pass(); } return FakeTaskbarEngine.Ok; };
+        _sensor.Raise((Main, Visible), (Second, Nothing));
+        gate.WaitUntilEntered();
+
+        for (int i = 0; i < 20; i++) _sensor.Raise((Main, i % 2 == 0 ? Maximized : Visible), (Second, Nothing));
+        _sensor.Raise((Main, Start), (Second, Nothing));
+        gate.Release();
+
+        WaitForCalls("ApplyTo 100 5", "ApplyTo 100 7");
+        AssertStaysAt("ApplyTo 100 5", "ApplyTo 100 7");
+    }
+
+    [Fact]
+    public async Task Situation_KnownWhileAttaching_IsAppliedRightAway()
+    {
+        _engine.OnAttach = () => { _sensor.Raise((Main, Maximized), (Second, Nothing)); return FakeTaskbarEngine.Ok; };
+
+        await _controller.ApplyAsync(Situations()).WaitAsync(Safety);
+
+        Assert.Equal(["Attach 100", "Apply 1", "ApplyTo 100 6"], _engine.Calls);
+    }
+
+    [Fact]
+    public async Task Apply_NewLooks_KeepsEachMonitorsSituation()
+    {
+        await ApplySituations();
+        _sensor.Raise((Main, Nothing), (Second, Maximized));
+        WaitForCalls("ApplyTo 200 6");
+        _engine.Forget();
+        var looks = Situations();
+        looks.Desktop.Argb = 2;
+
+        await _controller.ApplyAsync(looks).WaitAsync(Safety);
+
+        Assert.Equal(["Apply 2", "ApplyTo 200 6"], _engine.Calls); // Apply resets every taskbar
+    }
+
+    [Fact]
+    public async Task Apply_TakesACopyOfTheLooks()
+    {
+        var looks = Situations();
+        await _controller.ApplyAsync(looks).WaitAsync(Safety);
+        looks.VisibleWindow.Argb = 99; // the settings card edits its own object
+        _engine.Forget();
+
+        _sensor.Raise((Main, Visible));
+
+        WaitForCalls("ApplyTo 100 5");
+    }
+
+    [Fact]
+    public async Task Situation_NewMonitor_GetsItsOwnLook()
+    {
+        await ApplySituations();
+
+        _sensor.Raise((Main, Nothing), (Second, Nothing), (300, Visible));
+
+        WaitForCalls("ApplyTo 300 5");
+    }
+
+    [Fact]
+    public async Task Situation_TaskbarNotReadyInTheDll_IsRetriedAFewTimes()
+    {
+        await ApplySituations();
+        int tries = 0;
+        _engine.OnApplyTo = (_, _) => ++tries < 3 ? FakeTaskbarEngine.NotFound : FakeTaskbarEngine.Ok; // monitor just plugged in
+
+        _sensor.Raise((Main, Nothing), (Second, Nothing), (300, Visible));
+
+        WaitForCalls("ApplyTo 300 5", "ApplyTo 300 5", "ApplyTo 300 5");
+        AssertStaysAt("ApplyTo 300 5", "ApplyTo 300 5", "ApplyTo 300 5");
+        Assert.Empty(_completed);
+    }
+
+    [Fact]
+    public async Task Situation_TaskbarIsGone_StopsRetryingAndTheOthersStillWork()
+    {
+        await ApplySituations();
+        _engine.OnApplyTo = (taskbar, _) => taskbar == 300 ? FakeTaskbarEngine.NotFound : FakeTaskbarEngine.Ok;
+
+        _sensor.Raise((300, Visible), (Main, Visible), (Second, Nothing));
+
+        Assert.True(SpinWait.SpinUntil(() => _engine.Calls.Contains("ApplyTo 100 5"), Safety));
+        Thread.Sleep(100);
+        Assert.InRange(_engine.Calls.Count(c => c == "ApplyTo 300 5"), 2, 10);
+        Assert.Empty(_completed);
+    }
+
+    [Fact]
+    public async Task Situation_ExplorerJustDied_WaitsForTheNewOne()
+    {
+        await ApplySituations();
+        _engine.OnApplyTo = (_, _) => FakeTaskbarEngine.NotReady;
+        _engine.Taskbar = 0;
+        var waiting = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        _onDelay = () => { waiting.TrySetResult(); return new TaskCompletionSource().Task; };
+
+        _sensor.Raise((Main, Visible), (Second, Nothing));
+        await waiting.Task.WaitAsync(Safety);
+        Assert.Empty(_completed); // not a failure: the switch must stay on
+
+        _engine.OnApplyTo = (_, _) => FakeTaskbarEngine.Ok;
+        _engine.Taskbar = 101;
+        _controller.OnTaskbarCreated();
+        Assert.Equal(TaskbarResult.Applied, NextCompleted());
+        Assert.Equal((TaskbarStateResolver.Needs(Situations()), (nint)101), _sensor.Watching);
+    }
+
+    [Fact]
+    public async Task Situation_ApplyToKeepsFailing_IsReportedOnce()
+    {
+        await ApplySituations();
+        _engine.OnApplyTo = (_, _) => FakeTaskbarEngine.Fail;
+
+        _sensor.Raise((Main, Visible), (Second, Nothing));
+
+        Assert.Equal(TaskbarResult.Failed, NextCompleted());
+        Assert.Equal("Restore", _engine.Calls[^1]);
+        Assert.Equal(TaskbarWatch.None, _sensor.Watching.What);
+        var calls = _engine.Calls;
+        _sensor.Raise((Main, Maximized), (Second, Nothing));
+        AssertStaysAt([.. calls]);
+    }
+
+    [Fact]
+    public async Task Created_ReappliesTheSituationOfEachMonitor()
+    {
+        await ApplySituations();
+        _engine.Forget();
+        _engine.OnAttach = () => { _sensor.Raise((101, Visible), (201, Maximized)); return FakeTaskbarEngine.Ok; };
+
+        Assert.Equal(TaskbarResult.Applied, RestartExplorer());
+
+        Assert.Equal(["Attach 101", "Apply 1", "ApplyTo 101 5", "ApplyTo 201 6"], _engine.Calls);
+    }
+
+    [Fact]
+    public async Task Preview_ShowsTheEditedLookEverywhereAndGoesBack()
+    {
+        await ApplySituations();
+        _sensor.Raise((Main, Visible), (Second, Nothing));
+        WaitForCalls("ApplyTo 100 5");
+        _engine.Forget();
+
+        _controller.Preview(TaskbarState.StartOpened);
+        WaitForCalls("Apply 7");
+        _sensor.Raise((Main, Maximized), (Second, Nothing)); // must not disturb the preview
+        AssertStaysAt("Apply 7");
+
+        _controller.Preview(null);
+        WaitForCalls("Apply 7", "Apply 1", "ApplyTo 100 6");
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Preview_WhileAnotherToolIsRunning_TouchesNothing(bool toolStartedLater)
+    {
+        if (toolStartedLater) await ApplySituations();
+        _engine.OtherTool = true;
+        Assert.Equal(TaskbarResult.OtherToolRunning, await _controller.ApplyAsync(Situations()).WaitAsync(Safety));
+
+        _controller.Preview(TaskbarState.StartOpened);
+        _sensor.Raise((Main, Maximized), (Second, Nothing)); // was already on its way
+
+        AssertStaysAt();
+    }
+
+    [Fact]
+    public async Task Preview_OfASwitchedOffSituation_StillShowsIt()
+    {
+        await ApplySituations();
+        var looks = Situations();
+        looks.BatterySaver = new() { Argb = 9 }; // still off: the user picks the look first
+        _controller.Preview(TaskbarState.BatterySaver);
+        await _controller.ApplyAsync(looks).WaitAsync(Safety);
+
+        Assert.Equal("Apply 9", _engine.Calls[^1]);
+    }
+
+    [Fact]
+    public void Preview_WhileOff_TouchesNothing()
+    {
+        _controller.Preview(TaskbarState.StartOpened);
+        _controller.Preview(null);
+
+        AssertStaysAt();
+        Assert.False(_sensor.EverWatched);
+    }
+
+    [Fact]
+    public async Task Watch_FollowsTheSwitches()
+    {
+        await _controller.ApplyAsync(Look(1)).WaitAsync(Safety);
+        Assert.False(_sensor.EverWatched); // nothing switched on: no events at all
+
+        await _controller.ApplyAsync(Situations()).WaitAsync(Safety);
+        Assert.Equal((TaskbarWatch.Windows | TaskbarWatch.Maximized | TaskbarWatch.Start | TaskbarWatch.TaskView, Main), _sensor.Watching);
+
+        await _controller.ApplyAsync(Look(1)).WaitAsync(Safety);
+        Assert.Equal(TaskbarWatch.None, _sensor.Watching.What);
+    }
+
+    [Fact]
+    public async Task Restore_StopsWatchingAndIgnoresLateEvents()
+    {
+        await ApplySituations();
+        await Restore();
+
+        Assert.Equal(TaskbarWatch.None, _sensor.Watching.What);
+        _sensor.Raise((Main, Maximized), (Second, Nothing));
+        AssertStaysAt("Restore");
+    }
+
+    [Theory]
+    [InlineData(FakeTaskbarEngine.Fail)]
+    [InlineData(FakeTaskbarEngine.OtherVersion)]
+    public async Task Apply_NotPossible_StopsWatching(int attach)
+    {
+        _engine.OnAttach = () => attach;
+
+        await _controller.ApplyAsync(Situations()).WaitAsync(Safety);
+
+        Assert.Equal(TaskbarWatch.None, _sensor.Watching.What);
+    }
+
+    [Fact]
+    public async Task Apply_WithTranslucentTb_WatchesNothing()
+    {
+        _engine.OtherTool = true;
+
+        await _controller.ApplyAsync(Situations()).WaitAsync(Safety);
+
+        Assert.Equal(TaskbarWatch.None, _sensor.Watching.What);
+    }
+
+    [Fact]
+    public async Task Dispose_EndsTheSensorAndIgnoresLateEvents()
+    {
+        await ApplySituations();
+
+        _controller.Dispose();
+        _sensor.Raise((Main, Maximized), (Second, Nothing));
+
+        Assert.True(_sensor.Disposed);
+        AssertStaysAt();
     }
 
     // ---- shutting down ----

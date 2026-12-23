@@ -2,12 +2,14 @@ using WindowFix.Core.Taskbar;
 
 namespace WindowFix.Core.Tests.Fakes;
 
-/// <summary>Stands in for WindowFixTaskbar.dll and Explorer. Calls are logged as "Attach 100", "Apply 1", "Restore" (Apply logs the tint).</summary>
+/// <summary>Stands in for WindowFixTaskbar.dll and Explorer. Calls are logged as "Attach 100", "Apply 1", "ApplyTo 100 5", "Restore" (with the tint).</summary>
 internal sealed class FakeTaskbarEngine : ITaskbarEngine
 {
     public const int Ok = 0;
     public const int Fail = unchecked((int)0x80004005);
     public const int Timeout = unchecked((int)0x80070102);
+    public const int NotFound = unchecked((int)0x80070490);
+    public const int NotReady = unchecked((int)0x80070015);
     public const int OtherVersion = unchecked((int)0x80070666);
 
     private readonly object _gate = new();
@@ -19,9 +21,11 @@ internal sealed class FakeTaskbarEngine : ITaskbarEngine
     public Action OnOtherToolCheck { get; set; } = () => { };
     public Func<int> OnAttach { get; set; } = () => Ok;
     public Func<TaskbarAppearance, int> OnApply { get; set; } = _ => Ok;
+    public Func<nint, TaskbarAppearance, int> OnApplyTo { get; set; } = (_, _) => Ok;
     public Func<int> OnRestore { get; set; } = () => Ok;
 
     public List<string> Calls { get { lock (_gate) return [.. _calls]; } }
+    public void Forget() { lock (_gate) _calls.Clear(); }
     public int Count(string call) => Calls.Count(c => c.Split(' ')[0] == call);
 
     public nint Taskbar
@@ -53,6 +57,12 @@ internal sealed class FakeTaskbarEngine : ITaskbarEngine
     {
         Log($"Apply {appearance.TintArgb}");
         return OnApply(appearance);
+    }
+
+    public int ApplyTo(nint taskbar, TaskbarAppearance appearance)
+    {
+        Log($"ApplyTo {taskbar} {appearance.TintArgb}");
+        return OnApplyTo(taskbar, appearance);
     }
 
     public int Restore()
