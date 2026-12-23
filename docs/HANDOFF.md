@@ -4,26 +4,27 @@
 - 저장소: https://github.com/Mino7406/WindowFix — 브랜치 `main`
 - 이 문서는 사무실 PC 등 **이 대화를 모르는 다른 세션**이 바로 이어서 작업할 수 있게 쓴 것이다.
 
-## 0. 지금 이어서 할 일 (2026-12-23 저녁 기준, 끝나면 이 절을 지울 것)
-브랜치 `feature/taskbar-transparency`에 투명 작업표시줄, 최적화, 창 멈춤 수정이 모두 합쳐져 있다. 테스트 304개 통과. **`main`에는 아직 아무것도 없다.**
+## 0. 지금 이어서 할 일 (2026-12-23 밤 기준, 끝나면 이 절을 지울 것)
+브랜치 `feature/taskbar-transparency`에 투명 작업표시줄, 최적화, 창 멈춤 수정이 모두 합쳐져 있다. 테스트 324개 통과. **`main`에는 아직 아무것도 없다.**
 설계는 `docs/superpowers/specs/2026-12-23-taskbar-transparency-design.md`(8절이 최신), DLL은 `native/README.md`.
 
 사용자가 정한 순서:
-1. **코드 리뷰에서 나온 것 고치기** (아래 "코드 리뷰 결과". 리뷰는 끝났고 고친 것은 아직 없다)
-2. 고친 뒤 `<Version>`을 1.1.0으로 올리고 시험용 exe를 만든다: `dotnet publish src/WindowFix -c Release -r win-x64 -o publish`
-3. **실제 작업표시줄 시험**: `docs/manual-test-checklist.md` 18~45번. 특히 상황 7가지, 모니터 2대, 탐색기 다시 시작, 관리자 권한, 메이플스토리. WindowFix를 끄고 켜는 것은 사용자에게 부탁한다(관리자 권한으로 돌 수 있음). 지금까지 실제로 확인한 것은 첫 DLL의 투명과 반투명 유리뿐이고, 버전 2 DLL과 상황별 모양은 확인 전이다.
+1. ~~코드 리뷰에서 나온 것 고치기~~ 끝남 (아래 "코드 리뷰에서 고친 것")
+2. ~~`<Version>`을 1.1.0으로 올리고 시험용 exe 만들기~~ 끝남. `publish/`는 git에 없으므로 다른 PC에서는 다시 만든다: `dotnet publish src/WindowFix -c Release -r win-x64 -o publish`
+3. **← 지금 여기. 실제 작업표시줄 시험**: `docs/manual-test-checklist.md` 18~48번. 특히 상황 7가지, 모니터 2대, 탐색기 다시 시작, 관리자 권한, 메이플스토리. WindowFix를 끄고 켜는 것은 사용자에게 부탁한다(관리자 권한으로 돌 수 있음). 지금까지 실제로 확인한 것은 첫 DLL의 투명과 반투명 유리뿐이고, 버전 2 DLL과 상황별 모양은 확인 전이다.
 4. 사용자가 시험 통과를 확인하면 `main`에 병합한다.
 5. `main`을 push하고 릴리스 `v1.1.0`을 올린다. 파일 이름은 `WindowFix.exe` 그대로, pre-release 아님(README의 배포 방법). 노트에 넣을 것: 사용법, Windows 11 22H2 이상, 백신이 의심할 수 있음, "항상 관리자"일 때 창이 멈추던 문제 수정, 파일이 커진 이유(메모리 절약). 4번과 5번은 사용자가 미리 승인했지만 **3번을 사용자가 확인한 뒤에만** 한다.
 
-### 코드 리뷰 결과 (`3d3534a` 기준, 치명적인 문제 없음)
-A~C는 릴리스 전에 꼭 고친다. A~D와 F는 코드로 다시 확인했고, E는 리뷰어의 보고 그대로다. 각각 실패하는 테스트를 먼저 쓸 것.
-- **A. 투명 작업표시줄만 켜도 부팅할 때마다 창 배치가 복원된다.** `AppHost.RunStartupAsync`가 `StartupPresetId ?? CurrentPresetId`로 배치를 고르는데, 이제 투명화만 켜도 자동 시작이 등록된다(`StartupRegistration.Sync`). 그래서 "시작 프로그램으로 설정"과 창 고정을 모두 꺼 둔 사람의 창이 부팅 때 움직이고 앱이 켜진다. → `LockEnabled || StartupPresetId is not null`일 때만 복원. 규칙을 Core에 두고 테스트.
-- **B. 연결하는 도중 탐색기가 끝나면 기능이 바로 꺼진다.** DLL의 `Attach`가 `0x80070578`(ERROR_INVALID_WINDOW_HANDLE)을 주는데 `TaskbarController.ApplyJobAsync`는 `0x80070102`(시간 초과)만 다시 시도한다. 설계는 "60초 안에 3번"이다. → 이 코드도, 그리고 연결 오류 뒤 `FindTaskbar()`가 다른 창을 주는 경우도 시간 초과처럼 다시 시도. 탐색기가 반복해서 죽는 것은 `MayUse`가 막는다. `ExplorerDiesOnEveryAttach_StopsAfterThreeExplorers`의 가짜 엔진이 진짜 코드 값을 주게 바꾸고, `wf_taskbar.h`에는 주석만 추가(DLL을 다시 빌드할 필요 없음).
-- **C. 창이 닫힌 채로 실패하면 이유를 알려 주지 않고 WindowFix가 끝난다.** `TaskbarFeature.OnResult`가 스위치를 끄고 저장한 뒤 `ExitIfIdle`로 종료되며, 이유는 메모리(`LastResult`)에만 있다. → 마지막 실패를 저장해 두고 다음에 열었을 때 카드에 보여 주고, 다시 켜면 지운다.
-- D (작음). WindowFix가 켜진 뒤 TranslucentTB를 켜면 마지막 모양이 그 위에 남는다. → `OtherToolRunning`일 때도 `Restore()`.
-- E (작음). 첫 연결 중에 껐다가 바로 켜면 창 상태가 바뀔 때까지 "바탕화면" 모양이 보일 수 있다. → `_readings`는 `ApplyAsync`가 아니라 감시를 실제로 멈추는 곳에서 비운다.
-- F (작음). 나중 버전이 새 모양 이름을 저장하면, 이 버전으로 되돌렸을 때 설정 전체를 못 읽고 초기화한다(원본은 `.bak`). → 모르는 이름은 기본값으로 읽고, `TaskbarLooks`가 null이면 `Normalize`에서 채운다.
-- 리뷰어가 읽지 않은 곳: `TaskbarLookEditor.xaml` 가운데, `taskbar-dll.yml`의 시험 작업, 테스트 파일 대부분. `TaskbarFeature`와 `AppHost`의 부팅 부분에는 테스트가 없다.
+### 코드 리뷰에서 고친 것
+모두 실패하는 테스트를 먼저 쓰고 고쳤다. 실제 탐색기에서는 아직 확인하지 않았다(시험 목록 18~48번). `TaskbarFeature`와 `AppHost`의 연결 부분에는 여전히 자동 테스트가 없다.
+- A. 투명 작업표시줄만 켠 사람의 창이 부팅 때 움직이던 것 → `StartupSequence.PresetToRestore`: 창 고정이나 시작 배치가 켜져 있을 때만 복원.
+- B. 연결 도중 탐색기가 끝나면 기능이 꺼지던 것 → `0x80070578`이거나 작업표시줄 창이 바뀌었으면 다시 연결(최대 3번).
+- C. 창이 닫힌 채 실패하면 이유를 알 수 없던 것 → `AppSettings.TaskbarFailed`로 저장하고 다음에 카드에 보여 줌. 스위치를 다시 켜면 지움.
+- D. 나중에 켠 TranslucentTB 위에 우리 모양이 남던 것 → 그때도 `Restore()`. TranslucentTB가 켜진 것은 다음에 모양을 적용할 때 알게 된다.
+- E. 연결 중에 껐다 켜면 "바탕화면" 모양이 나오던 것 → `_readings`는 감시를 멈출 때 비움.
+- F. 모르는 모양 이름 때문에 설정 전체가 초기화되던 것 → `TaskbarStyleConverter`가 기본값(투명)으로 읽고, 빠진 모양은 `ConfigStore`가 채움.
+- G (리뷰에 없던 것). **껐다 켠 뒤 두 번째로 끄면 원래 모습으로 돌아오지 않던 것** → 적용할 때마다 `_mayBeChanged`를 켬.
+- H (리뷰에 없던 것). 껐다가 바로 켜면 센서가 지금 상황을 다시 알려 주지 않던 것 → `WindowsTaskbarSensor`가 값 비교 대신 변경 횟수(`_changes`)를 봄.
 
 시험 때 함께 볼 것:
 - 창 멈춤이 사라졌는지: "항상 관리자"로 켠 상태에서 다른 프로그램이 CPU를 많이 쓸 때 모양 버튼과 진하기 막대를 움직여 본다. 시작 기록(`%APPDATA%\WindowFix\startup.log`)에 `priority was low, raised to normal`이 있어야 한다.
@@ -32,6 +33,8 @@ A~C는 릴리스 전에 꼭 고친다. A~D와 F는 코드로 다시 확인했고
 사용자가 정한 것: 카드 이름은 "투명 작업표시줄 켜기", 옵션은 TranslucentTB와 같게(엿보기 버튼, 로그·설정 파일 메뉴, 프로그램별 규칙, 흐림 정도는 뺌), exe 압축은 끔. ReadyToRun은 효과가 0.03초뿐이라 넣지 않음. TranslucentTB는 GPL-3.0이므로 코드와 번역을 가져오지 않는다.
 
 사무실 PC 상태: `publish/WindowFix.exe`는 첫 시험 버전(`3b0d61a`)이고 원래 v1.0.8은 `publish/backup-1.0.8/`에 있다. 그 PC의 탐색기에는 버전 1 DLL이 들어 있을 수 있어서, 거기서 시험하려면 새 exe로 바꾼 뒤 한 번 재부팅해야 한다. 첫 시험 버전을 실행한 적 없는 PC는 재부팅이 필요 없다.
+
+집 PC 상태: 평소 쓰는 v1.0.8은 `%LOCALAPPDATA%\Programs\WindowFix`에 있고, 시험용 1.1.0은 `publish/WindowFix.exe`에 있다(전에 있던 exe는 `publish/backup-1.0.8/`). TranslucentTB가 설치되어 켜져 있으므로 34번과 47번 말고는 끄고 시험한다. 시험용 exe를 켜면 Windows 시작 등록이 그 경로로 바뀐다. 시험이 끝나면 평소 쓰는 exe를 한 번 켜서 되돌린다.
 
 ## 1. 무엇을 만드는 중인가
 듀얼 모니터에서 디스코드·카카오톡처럼 늘 켜 두는 창을 **원하는 자리에 고정**하는 Windows 앱.
@@ -44,7 +47,7 @@ A~C는 릴리스 전에 꼭 고친다. A~D와 F는 코드로 다시 확인했고
 git clone https://github.com/Mino7406/WindowFix.git
 ```
 - .NET 10 SDK 필요: `winget install Microsoft.DotNet.SDK.10` (설치 전 사용자에게 확인). PATH에 없으면 `C:\Program Files\dotnet\dotnet.exe`.
-- 테스트: `dotnet test` (현재 304개 전부 통과. 통합 테스트는 실제 창을 잠깐 띄움)
+- 테스트: `dotnet test` (현재 324개 전부 통과. 통합 테스트는 실제 창을 잠깐 띄움)
 - 실행(개발): `dotnet run --project src/WindowFix`
 - 배포 exe: `dotnet publish src/WindowFix -c Release -r win-x64 -o publish` → `publish/WindowFix.exe` 하나(자체 포함, 약 157MB. 메모리를 96 → 39.5MB로 줄이려고 압축을 끔, 2026-12-23 사용자 결정. 다시 켤 때는 약 0.17초 빠르고, 디스크에서 새로 읽을 때는 약 0.28초 느림)
   - 화면 문구 목록: `docs/ui-text.md` (문구 189개, 파일:줄 링크. 문구를 바꾼 뒤에는 다시 뽑아 줄 것)
