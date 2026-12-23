@@ -1,4 +1,5 @@
 using WindowFix.Core.Lock;
+using WindowFix.Core.Model;
 
 namespace WindowFix.Core.Taskbar;
 
@@ -52,6 +53,11 @@ public sealed class TaskbarController(ITaskbarEngine engine, IClock clock, Func<
     public bool IsSupported => engine.IsSupported;
 
     public event Action<TaskbarResult>? Completed;
+
+    // TODO(situations): only the desktop look so far.
+    public Task<TaskbarResult> ApplyAsync(TaskbarLooks looks) => ApplyAsync(TaskbarAppearance.From(looks.Desktop));
+
+    public void Preview(TaskbarState? state) { }
 
     public Task<TaskbarResult> ApplyAsync(TaskbarAppearance appearance)
     {

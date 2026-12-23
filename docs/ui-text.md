@@ -83,7 +83,7 @@
 | [MainWindow.xaml:360](../src/WindowFix/MainWindow.xaml#L360) | 글자 | 시계 옆에 WindowFix 아이콘을 보여 줘요. 숨겨도 WindowFix를 다시 실행하면 이 창이 열려요. |
 | MainWindow.xaml (설정) | 글자 | Windows 알림 받기 |
 | MainWindow.xaml (설정) | 글자 | 컴퓨터를 켠 뒤 배치를 맞춘 결과와 새 버전 소식을 화면 오른쪽 아래 Windows 알림으로 알려 줘요. |
-| [MainWindow.xaml:395](../src/WindowFix/MainWindow.xaml#L395) | 글자 | 작업표시줄 투명하게 |
+| [MainWindow.xaml:395](../src/WindowFix/MainWindow.xaml#L395) | 글자 | 투명 작업표시줄 켜기 |
 | [MainWindow.xaml:396](../src/WindowFix/MainWindow.xaml#L396) | 글자 | 작업표시줄 배경을 지워서 바탕화면이 비쳐 보이게 해요. 아이콘과 시계는 그대로예요.\n켜 두면 창을 닫아도 WindowFix가 백그라운드에서 계속 실행돼요. |
 | [MainWindow.xaml:400](../src/WindowFix/MainWindow.xaml#L400) | 글자 | 모양 |
 | [MainWindow.xaml:403](../src/WindowFix/MainWindow.xaml#L403) | 버튼/글자 | 투명 |

@@ -513,7 +513,7 @@ public partial class MainWindow : Window
         _host.SaveConfig();
     }
 
-    // "작업표시줄 투명하게" card
+    // "투명 작업표시줄 켜기" card
 
     private bool _refreshingTaskbar;
     private bool _draggingStrength;
@@ -527,11 +527,11 @@ public partial class MainWindow : Window
         TaskbarCheck.IsEnabled = _host.Taskbar.IsSupported;
         TaskbarCheck.IsChecked = on;
         TaskbarOptions.Visibility = on ? Visibility.Visible : Visibility.Collapsed;
-        TaskbarClear.IsChecked = s.TaskbarStyle == TaskbarStyle.Clear;
-        TaskbarGlass.IsChecked = s.TaskbarStyle == TaskbarStyle.Glass;
-        TaskbarStrengthSlider.Value = s.TaskbarStrength;
+        TaskbarClear.IsChecked = s.TaskbarLooks.Desktop.Style == TaskbarStyle.Clear;
+        TaskbarGlass.IsChecked = s.TaskbarLooks.Desktop.Style == TaskbarStyle.Acrylic;
+        TaskbarStrengthSlider.Value = Math.Round((s.TaskbarLooks.Desktop.Argb >> 24) / 2.55);
         TaskbarStrengthText.Text = $"{TaskbarStrengthSlider.Value:0}%";
-        TaskbarLineCheck.IsChecked = s.TaskbarHideTopLine;
+        TaskbarLineCheck.IsChecked = !s.TaskbarLooks.Desktop.ShowTopLine;
         _refreshingTaskbar = false;
         var notice = _host.Taskbar.Notice;
         TaskbarNotice.Text = notice;
@@ -542,7 +542,7 @@ public partial class MainWindow : Window
 
     private void OnTaskbarStyleChecked(object sender, RoutedEventArgs e)
     {
-        if (!_refreshingTaskbar) _host.Taskbar.SetStyle(sender == TaskbarGlass ? TaskbarStyle.Glass : TaskbarStyle.Clear);
+        if (!_refreshingTaskbar) _host.Taskbar.SetStyle(sender == TaskbarGlass ? TaskbarStyle.Acrylic : TaskbarStyle.Clear);
     }
 
     private void OnTaskbarLineClick(object sender, RoutedEventArgs e) => _host.Taskbar.SetHideTopLine(TaskbarLineCheck.IsChecked == true);

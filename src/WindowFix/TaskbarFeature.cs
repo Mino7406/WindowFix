@@ -7,7 +7,7 @@ using WindowFix.Core.Taskbar;
 namespace WindowFix;
 
 /// <summary>
-/// "작업표시줄 투명하게": connects the settings card and Windows' own events (Explorer restart, theme change) to the
+/// "투명 작업표시줄 켜기": connects the settings card and Windows' own events (Explorer restart, theme change) to the
 /// controller. Everything here runs on the UI thread and returns at once; the controller works in the background.
 /// While the feature has never been switched on it does nothing at all (no hidden window, no controller calls).
 /// </summary>
@@ -57,7 +57,7 @@ public sealed class TaskbarFeature : IDisposable
         get
         {
             var s = _settings();
-            bool solidGlass = s.TaskbarEnabled && s.TaskbarStyle == TaskbarStyle.Glass && !TaskbarTheme.TransparencyEnabled();
+            bool solidGlass = s.TaskbarEnabled && s.TaskbarLooks.Desktop.Style is TaskbarStyle.Acrylic or TaskbarStyle.Blur && !TaskbarTheme.TransparencyEnabled();
             return NoticeFor(IsSupported ? LastResult : TaskbarResult.Unsupported, solidGlass);
         }
     }
@@ -90,14 +90,14 @@ public sealed class TaskbarFeature : IDisposable
 
     public void SetStyle(TaskbarStyle style)
     {
-        _settings().TaskbarStyle = style;
+        _settings().TaskbarLooks.Desktop.Style = style;
         Apply();
         _save();
     }
 
     public void SetHideTopLine(bool hide)
     {
-        _settings().TaskbarHideTopLine = hide;
+        _settings().TaskbarLooks.Desktop.ShowTopLine = !hide;
         Apply();
         _save();
     }
@@ -105,7 +105,8 @@ public sealed class TaskbarFeature : IDisposable
     /// <param name="save">False while the slider is being dragged; call <see cref="Save"/> when it is let go.</param>
     public void SetStrength(int strength, bool save)
     {
-        _settings().TaskbarStrength = strength;
+        var look = _settings().TaskbarLooks.Desktop;
+        look.Argb = ((uint)Math.Round(strength * 2.55) << 24) | (look.Argb & 0xFFFFFFu);
         Apply();
         if (save) _save();
     }
@@ -153,7 +154,7 @@ public sealed class TaskbarFeature : IDisposable
         _applying = true;
         int request = ++_request;
         // Posted even when the task is already done, so callers never see the settings change under them.
-        _controller.ApplyAsync(TaskbarAppearance.From(_settings(), _light)).ContinueWith(t => _dispatcher.BeginInvoke(() =>
+        _controller.ApplyAsync(_settings().TaskbarLooks).ContinueWith(t => _dispatcher.BeginInvoke(() =>
         {
             if (request != _request) return;
             _applying = false;

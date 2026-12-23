@@ -3,18 +3,20 @@ using WindowFix.Core.Model;
 
 namespace WindowFix.Core.Taskbar;
 
-/// <summary>What the taskbar background should look like. <paramref name="TintArgb"/> is 0xAARRGGBB.</summary>
-public readonly record struct TaskbarAppearance(TaskbarStyle Style, uint TintArgb, bool HideTopLine)
+/// <summary>What the DLL draws (WfTaskbarStyle in wf_taskbar.h).</summary>
+public enum TaskbarEffect : uint { Color = 0, Acrylic = 1, Blur = 2, Original = 3 }
+
+/// <summary>What one taskbar should look like. <paramref name="TintArgb"/> is 0xAARRGGBB.</summary>
+public readonly record struct TaskbarAppearance(TaskbarEffect Effect, uint TintArgb, bool HideTopLine)
 {
-    /// <summary>
-    /// Black on a dark taskbar, white on a light one, so icons and the clock stay readable.
-    /// <paramref name="lightTaskbar"/> is Windows' taskbar theme (SystemUsesLightTheme), not the app theme.
-    /// </summary>
-    public static TaskbarAppearance From(AppSettings s, bool lightTaskbar)
+    public static TaskbarAppearance From(TaskbarLook look) => look.Style switch
     {
-        uint alpha = (uint)Math.Round(Math.Clamp(s.TaskbarStrength, 0, 100) * 255 / 100.0);
-        return new(s.TaskbarStyle, (alpha << 24) | (lightTaskbar ? 0xFFFFFFu : 0u), s.TaskbarHideTopLine);
-    }
+        TaskbarStyle.Normal => new(TaskbarEffect.Original, 0, !look.ShowTopLine),
+        TaskbarStyle.Opaque => new(TaskbarEffect.Color, look.Argb | 0xFF000000u, !look.ShowTopLine),
+        TaskbarStyle.Blur => new(TaskbarEffect.Blur, look.Argb, !look.ShowTopLine),
+        TaskbarStyle.Acrylic => new(TaskbarEffect.Acrylic, look.Argb, !look.ShowTopLine),
+        _ => new(TaskbarEffect.Color, look.Argb, !look.ShowTopLine),
+    };
 }
 
 public enum TaskbarResult
@@ -48,8 +50,13 @@ public interface ITaskbarController : IDisposable
     bool IsSupported { get; }
     /// <summary>Raised on a background thread after every attempt, including ones after an Explorer restart.</summary>
     event Action<TaskbarResult>? Completed;
-    /// <summary>Calls made while one is running collapse into the latest appearance (slider drags).</summary>
-    Task<TaskbarResult> ApplyAsync(TaskbarAppearance appearance);
+    /// <summary>
+    /// Applies the look of the current situation to each taskbar and keeps following it until <see cref="RestoreAsync"/>.
+    /// Takes a copy. Calls made while one is running collapse into the latest (slider drags).
+    /// </summary>
+    Task<TaskbarResult> ApplyAsync(TaskbarLooks looks);
+    /// <summary>While the user edits a situation, show its look on every taskbar; null goes back to the real one.</summary>
+    void Preview(TaskbarState? state);
     Task RestoreAsync();
     /// <summary>Call on the "TaskbarCreated" window message: Explorer restarted, so attach and apply again.</summary>
     void OnTaskbarCreated();

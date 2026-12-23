@@ -34,7 +34,7 @@ public sealed class TaskbarControllerTests : IDisposable
         _completed.Dispose();
     }
 
-    private static TaskbarAppearance Look(uint tint) => new(TaskbarStyle.Clear, tint, true);
+    private static TaskbarAppearance Look(uint tint) => new(TaskbarEffect.Color, tint, true);
 
     private Task<TaskbarResult> Apply(uint tint) => _controller.ApplyAsync(Look(tint)).WaitAsync(Safety);
     private Task Restore() => _controller.RestoreAsync().WaitAsync(Safety);

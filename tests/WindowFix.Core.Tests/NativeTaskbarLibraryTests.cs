@@ -148,7 +148,7 @@ public sealed class NativeTaskbarLibraryTests : IDisposable
         var engine = new NativeTaskbarEngine(() => null, _dir);
 
         Assert.Equal(unchecked((int)0x80004005), engine.Attach(1, 1, 1000));
-        Assert.True(engine.Apply(new TaskbarAppearance(TaskbarStyle.Clear, 0, true)) < 0);
+        Assert.True(engine.Apply(new TaskbarAppearance(TaskbarEffect.Color, 0, true)) < 0);
         Assert.True(engine.Restore() < 0);
         Assert.Empty(Directory.GetFileSystemEntries(_dir));
     }
@@ -159,7 +159,7 @@ public sealed class NativeTaskbarLibraryTests : IDisposable
         bool opened = false;
         var engine = new NativeTaskbarEngine(() => { opened = true; return Dll(); }, _dir);
 
-        Assert.True(engine.Apply(new TaskbarAppearance(TaskbarStyle.Clear, 0, true)) < 0);
+        Assert.True(engine.Apply(new TaskbarAppearance(TaskbarEffect.Color, 0, true)) < 0);
         Assert.True(engine.Restore() < 0);
         Assert.False(opened);
     }
@@ -167,15 +167,15 @@ public sealed class NativeTaskbarLibraryTests : IDisposable
     [Fact]
     public void Engine_AppearanceMatchesTheHeader()
     {
-        var a = NativeTaskbarEngine.ToNative(new TaskbarAppearance(TaskbarStyle.Glass, 0x80FFFFFF, true));
+        var a = NativeTaskbarEngine.ToNative(new TaskbarAppearance(TaskbarEffect.Acrylic, 0x80FFFFFF, true));
 
         Assert.Equal(16, Marshal.SizeOf(a));
         Assert.Equal(16u, a.Size);
         Assert.Equal(1u, a.Style);
         Assert.Equal(0x80FFFFFFu, a.TintArgb);
         Assert.Equal(1u, a.HideTopLine);
-        Assert.Equal(0u, NativeTaskbarEngine.ToNative(new TaskbarAppearance(TaskbarStyle.Clear, 0, false)).Style);
-        Assert.Equal(0u, NativeTaskbarEngine.ToNative(new TaskbarAppearance(TaskbarStyle.Clear, 0, false)).HideTopLine);
+        Assert.Equal(0u, NativeTaskbarEngine.ToNative(new TaskbarAppearance(TaskbarEffect.Color, 0, false)).Style);
+        Assert.Equal(0u, NativeTaskbarEngine.ToNative(new TaskbarAppearance(TaskbarEffect.Color, 0, false)).HideTopLine);
     }
 
     [Theory]

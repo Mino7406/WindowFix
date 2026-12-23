@@ -392,7 +392,7 @@
                             <StackPanel>
                                 <CheckBox x:Name="TaskbarCheck" Click="OnTaskbarClick" Margin="0">
                                     <StackPanel>
-                                        <TextBlock Text="작업표시줄 투명하게" FontWeight="SemiBold" />
+                                        <TextBlock Text="투명 작업표시줄 켜기" FontWeight="SemiBold" />
                                         <TextBlock Style="{StaticResource Hint}" Text="작업표시줄 배경을 지워서 바탕화면이 비쳐 보이게 해요. 아이콘과 시계는 그대로예요.&#10;켜 두면 창을 닫아도 WindowFix가 백그라운드에서 계속 실행돼요." />
                                     </StackPanel>
                                 </CheckBox>

@@ -87,7 +87,7 @@ internal sealed unsafe class NativeTaskbarEngine(Func<Stream?> openDll, string b
     internal static NativeAppearance ToNative(TaskbarAppearance a) => new()
     {
         Size = (uint)sizeof(NativeAppearance),
-        Style = (uint)a.Style,
+        Style = (uint)a.Effect,
         TintArgb = a.TintArgb,
         HideTopLine = a.HideTopLine ? 1u : 0u,
     };
