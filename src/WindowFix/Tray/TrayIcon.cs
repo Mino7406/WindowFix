@@ -1,16 +1,60 @@
+using System.Runtime.CompilerServices;
 using System.Windows;
 using WindowFix.Core.Lock;
 using Forms = System.Windows.Forms;
 
 namespace WindowFix.Tray;
 
-/// <summary>Optional notification-area icon. Menu: open, apply a layout, lock on/off (or re-lock when paused), quit.</summary>
-public sealed class TrayIcon : IDisposable
+/// <summary>
+/// The app's tray icon, off by default. The real one (<see cref="FormsTrayIcon"/>) is made the first time it has to be
+/// seen: just creating it loads Windows Forms, over 20 MB of memory for an icon most people never turn on.
+/// Nothing in this class may mention a Windows Forms type, or that load comes back.
+/// </summary>
+public sealed class TrayIcon(AppHost host) : IDisposable
+{
+    private FormsTrayIcon? _real;
+    private LockState _state = LockState.Off;
+
+    public bool Visible
+    {
+        set
+        {
+            if (value) Real().Visible = true;
+            else if (_real is not null) _real.Visible = false;
+        }
+    }
+
+    /// <summary>Notification bubble; clicking it opens the main window. Shows the icon for a moment when it is hidden.</summary>
+    public void ShowBalloon(string title, string text) => Real().ShowBalloon(title, text);
+
+    public void Update(LockState state)
+    {
+        _state = state;
+        _real?.Update(state);
+    }
+
+    private FormsTrayIcon Real()
+    {
+        if (_real is null)
+        {
+            _real = new FormsTrayIcon(host);
+            _real.Update(_state);
+        }
+        return _real;
+    }
+
+    public void Dispose() => _real?.Dispose();
+}
+
+/// <summary>Notification-area icon. Menu: open, apply a layout, lock on/off (or re-lock when paused), quit.</summary>
+internal sealed class FormsTrayIcon : IDisposable
 {
     private readonly AppHost _host;
     private readonly Forms.NotifyIcon _icon;
 
-    public TrayIcon(AppHost host)
+    // NoInlining on what TrayIcon calls: inlined there, it would load Windows Forms even when not reached.
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    public FormsTrayIcon(AppHost host)
     {
         _host = host;
         using var stream = Application.GetResourceStream(new Uri("pack://application:,,,/Assets/WindowFix.ico")).Stream;
@@ -27,11 +71,11 @@ public sealed class TrayIcon : IDisposable
 
     public bool Visible
     {
-        get => _icon.Visible;
+        [MethodImpl(MethodImplOptions.NoInlining)]
         set => _icon.Visible = value;
     }
 
-    /// <summary>Notification bubble; clicking it opens the main window. Only shown while the tray icon is visible.</summary>
+    [MethodImpl(MethodImplOptions.NoInlining)]
     public void ShowBalloon(string title, string text)
     {
         bool wasHidden = !_icon.Visible;
@@ -49,6 +93,7 @@ public sealed class TrayIcon : IDisposable
 
     private void OnBalloonClicked(object? sender, EventArgs e) => _host.ShowMainWindow();
 
+    [MethodImpl(MethodImplOptions.NoInlining)]
     public void Update(LockState state) =>
         _icon.Text = state switch
         {
@@ -108,6 +153,7 @@ public sealed class TrayIcon : IDisposable
                 if (item is Forms.ToolStripMenuItem mi && mi.Text is not ("WindowFix 열기" or "WindowFix 끝내기")) mi.Enabled = false;
     }
 
+    [MethodImpl(MethodImplOptions.NoInlining)]
     public void Dispose()
     {
         _icon.Visible = false;

@@ -32,9 +32,15 @@ public static class WindowMatcher
     /// saved title — e.g. a KakaoTalk chat window while the real main window ("카카오톡") is hidden in the tray.
     /// </summary>
     public static bool IsDecoy(WindowMatch m, WindowInfo w, IEnumerable<WindowInfo> processWindows) =>
-        !string.IsNullOrEmpty(m.SavedTitle) && w.Title != m.SavedTitle &&
+        MayBeDecoy(m, w) &&
         processWindows.Any(o => o.Handle != w.Handle && o.ProcessId == w.ProcessId && !o.IsOwned &&
                                 o.Title == m.SavedTitle && Matches(m, o));
+
+    /// <summary>
+    /// Whether <see cref="IsDecoy"/> needs the other windows at all. Ask this first: listing every window on the PC
+    /// takes about 6 ms (400 windows), and most windows that show up are not a look-alike of anything.
+    /// </summary>
+    public static bool MayBeDecoy(WindowMatch m, WindowInfo w) => !string.IsNullOrEmpty(m.SavedTitle) && w.Title != m.SavedTitle;
 
     /// <summary>One match per selected window; title is filled only when the same exe was selected more than once.</summary>
     public static IReadOnlyList<WindowMatch> SuggestMatches(IReadOnlyList<WindowInfo> selected)

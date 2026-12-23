@@ -43,7 +43,7 @@ public sealed class PresetApplier(IWindowSystem ws)
             }
 
             var w = WindowMatcher.PickBest(e.Match, visible, taken);
-            if (w is not null && !string.IsNullOrEmpty(e.Match.SavedTitle) && WindowMatcher.IsDecoy(e.Match, w, All()))
+            if (w is not null && WindowMatcher.MayBeDecoy(e.Match, w) && WindowMatcher.IsDecoy(e.Match, w, All()))
                 w = null; // the real window is hidden; don't park a look-alike (e.g. a chat window) in its slot
             if (w is null && e.LaunchIfMissing)
             {

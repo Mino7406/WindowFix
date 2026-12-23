@@ -44,6 +44,24 @@ public sealed class Win32WindowSystemTests
         });
     }
 
+    [Theory]
+    [InlineData("카카오톡 🍃 채팅", 0)]
+    [InlineData("", 0)]
+    [InlineData("긴 제목 ", 3000)]
+    public void GetWindow_ReadsTitleAndClass(string start, int padding)
+    {
+        RunWithForm(form =>
+        {
+            var title = start + new string('가', padding);
+            form.Text = title;
+
+            var w = _ws.GetWindow(form.Handle)!;
+
+            Assert.Equal(title.Length > 2047 ? title[..2047] : title, w.Title); // longer titles are cut there
+            Assert.StartsWith("WindowsForms10.Window", w.ClassName);
+        });
+    }
+
     [Fact]
     public void SetPlacement_OnOwnWindow_RoundTripsRect()
     {
