@@ -244,6 +244,34 @@ public sealed class TaskbarControllerTests : IDisposable
     }
 
     [Fact]
+    public async Task Problems_AreLoggedWithTheirCode_SuccessIsNot()
+    {
+        var log = new ConcurrentQueue<string>();
+        using var controller = new TaskbarController(_engine, _clock, _ => Task.CompletedTask, log.Enqueue);
+        _engine.OnAttach = () => FakeTaskbarEngine.Fail;
+        await controller.ApplyAsync(Look(1)).WaitAsync(Safety);
+        Assert.Contains("attempt 1: attach 0x80004005", log);
+
+        log.Clear();
+        _engine.OnAttach = () => FakeTaskbarEngine.Ok;
+        await controller.ApplyAsync(Look(2)).WaitAsync(Safety);
+        Assert.Empty(log);
+
+        _engine.OnApply = _ => FakeTaskbarEngine.Fail;
+        await controller.ApplyAsync(Look(3)).WaitAsync(Safety);
+        Assert.Equal(["apply 0x80004005"], log);
+    }
+
+    [Fact]
+    public async Task Log_Throws_ControllerKeepsWorking()
+    {
+        using var controller = new TaskbarController(_engine, _clock, _ => Task.CompletedTask, _ => throw new IOException());
+        _engine.OnAttach = () => FakeTaskbarEngine.Fail;
+
+        Assert.Equal(TaskbarResult.Failed, await controller.ApplyAsync(Look(1)).WaitAsync(Safety));
+    }
+
+    [Fact]
     public async Task Apply_NoTaskbarRightNow_WaitsForIt()
     {
         _engine.Taskbar = 0; // Explorer is restarting

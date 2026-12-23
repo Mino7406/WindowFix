@@ -1,7 +1,6 @@
 using System.Runtime.InteropServices;
 using System.Windows.Interop;
 using System.Windows.Threading;
-using Microsoft.Win32;
 using WindowFix.Core.Model;
 using WindowFix.Core.Taskbar;
 
@@ -58,7 +57,7 @@ public sealed class TaskbarFeature : IDisposable
         get
         {
             var s = _settings();
-            bool solidGlass = s.TaskbarEnabled && s.TaskbarStyle == TaskbarStyle.Glass && !TransparencyEnabled();
+            bool solidGlass = s.TaskbarEnabled && s.TaskbarStyle == TaskbarStyle.Glass && !TaskbarTheme.TransparencyEnabled();
             return NoticeFor(IsSupported ? LastResult : TaskbarResult.Unsupported, solidGlass);
         }
     }
@@ -149,8 +148,8 @@ public sealed class TaskbarFeature : IDisposable
         if (!_settings().TaskbarEnabled || _stopped) return;
         _used = true;
         Listen();
-        _light = TaskbarIsLight();
-        _transparency = TransparencyEnabled();
+        _light = TaskbarTheme.IsLight();
+        _transparency = TaskbarTheme.TransparencyEnabled();
         _applying = true;
         int request = ++_request;
         // Posted even when the task is already done, so callers never see the settings change under them.
@@ -228,28 +227,9 @@ public sealed class TaskbarFeature : IDisposable
     private void OnWindowsSettingChanged()
     {
         if (!_settings().TaskbarEnabled || _stopped) return;
-        bool transparencyChanged = _transparency != TransparencyEnabled();
-        if (transparencyChanged || _light != TaskbarIsLight()) Apply();
+        bool transparencyChanged = _transparency != TaskbarTheme.TransparencyEnabled();
+        if (transparencyChanged || _light != TaskbarTheme.IsLight()) Apply();
         if (transparencyChanged) Changed?.Invoke();
-    }
-
-    // TODO(integration): TaskbarTheme — use TaskbarTheme.IsLight() / TaskbarTheme.TransparencyEnabled() and drop these three.
-    private static bool TaskbarIsLight() => PersonalizeFlag("SystemUsesLightTheme");
-
-    private static bool TransparencyEnabled() => PersonalizeFlag("EnableTransparency");
-
-    /// <summary>On unless Windows says 0; a missing value means on.</summary>
-    private static bool PersonalizeFlag(string name)
-    {
-        try
-        {
-            using var key = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize");
-            return key?.GetValue(name) is not 0;
-        }
-        catch (System.Security.SecurityException)
-        {
-            return true;
-        }
     }
 
     private const int WM_SETTINGCHANGE = 0x001A;

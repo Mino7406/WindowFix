@@ -90,11 +90,11 @@
 | [MainWindow.xaml:404](../src/WindowFix/MainWindow.xaml#L404) | 버튼/글자 | 반투명 유리 |
 | [MainWindow.xaml:407](../src/WindowFix/MainWindow.xaml#L407) | 글자 | 진하기 |
 | [MainWindow.xaml:416](../src/WindowFix/MainWindow.xaml#L416) | 버튼/글자 | 위쪽 얇은 선 숨기기 |
-| [TaskbarFeature.cs:68](../src/WindowFix/TaskbarFeature.cs#L68) | 코드 | 윈도우 11 22H2 이상에서 쓸 수 있어요. |
-| [TaskbarFeature.cs:69](../src/WindowFix/TaskbarFeature.cs#L69) | 코드 | TranslucentTB가 켜져 있어요. TranslucentTB를 끈 뒤 이 스위치를 다시 켜 주세요. |
-| [TaskbarFeature.cs:70](../src/WindowFix/TaskbarFeature.cs#L70) | 코드 | 컴퓨터를 다시 시작하면 적용돼요. |
-| [TaskbarFeature.cs:71](../src/WindowFix/TaskbarFeature.cs#L71) | 코드 | 작업표시줄을 바꾸지 못해서 껐어요. 다시 켜 보고, 계속 안 되면 컴퓨터를 다시 시작해 주세요. |
-| [TaskbarFeature.cs:72](../src/WindowFix/TaskbarFeature.cs#L72) | 코드 | Windows 투명 효과가 꺼져 있어서 단색으로 보여요. Windows 설정 > 개인 설정 > 색에서 켤 수 있어요. |
+| [TaskbarFeature.cs:67](../src/WindowFix/TaskbarFeature.cs#L67) | 코드 | 윈도우 11 22H2 이상에서 쓸 수 있어요. |
+| [TaskbarFeature.cs:68](../src/WindowFix/TaskbarFeature.cs#L68) | 코드 | TranslucentTB가 켜져 있어요. TranslucentTB를 끈 뒤 이 스위치를 다시 켜 주세요. |
+| [TaskbarFeature.cs:69](../src/WindowFix/TaskbarFeature.cs#L69) | 코드 | 컴퓨터를 다시 시작하면 적용돼요. |
+| [TaskbarFeature.cs:70](../src/WindowFix/TaskbarFeature.cs#L70) | 코드 | 작업표시줄을 바꾸지 못해서 껐어요. 다시 켜 보고, 계속 안 되면 컴퓨터를 다시 시작해 주세요. |
+| [TaskbarFeature.cs:71](../src/WindowFix/TaskbarFeature.cs#L71) | 코드 | Windows 투명 효과가 꺼져 있어서 단색으로 보여요. Windows 설정 > 개인 설정 > 색에서 켤 수 있어요. |
 | [MainWindow.xaml.cs:44](../src/WindowFix/MainWindow.xaml.cs#L44) | 코드 | 단, |
 | [MainWindow.xaml.cs:44](../src/WindowFix/MainWindow.xaml.cs#L44) | 코드 | 못 |
 | [MainWindow.xaml.cs:44](../src/WindowFix/MainWindow.xaml.cs#L44) | 코드 | 취소 |

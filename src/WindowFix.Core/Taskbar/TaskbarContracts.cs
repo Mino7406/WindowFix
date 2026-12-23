@@ -58,6 +58,7 @@ public interface ITaskbarController : IDisposable
 public static class TaskbarControllers
 {
     /// <summary>The controller the app uses. Creating it touches nothing; the DLL is only unpacked by the first apply.</summary>
-    public static ITaskbarController CreateDefault() =>
-        new TaskbarController(new NativeTaskbarEngine(), SystemClock.Instance, Task.Delay);
+    /// <param name="log">Gets one line per problem, from a background thread.</param>
+    public static ITaskbarController CreateDefault(Action<string>? log = null) =>
+        new TaskbarController(new NativeTaskbarEngine(), SystemClock.Instance, Task.Delay, log);
 }

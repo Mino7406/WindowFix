@@ -33,7 +33,7 @@ public sealed class AppHost : IDisposable
         Applier = new PresetApplier(Ws);
         _lockService = new WinEventLockService(Ws);
         Lock.StateChanged += OnLockStateChanged;
-        Taskbar = new TaskbarFeature(TaskbarControllers.CreateDefault(), () => Config.Settings, SaveConfig, ExitIfIdle);
+        Taskbar = new TaskbarFeature(TaskbarControllers.CreateDefault(m => App.Trace("taskbar: " + m)), () => Config.Settings, SaveConfig, ExitIfIdle);
     }
 
     public IWindowSystem Ws { get; }

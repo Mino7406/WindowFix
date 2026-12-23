@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using WindowFix.Core.Lock;
 
 namespace WindowFix.Core.Taskbar;
@@ -13,7 +12,8 @@ namespace WindowFix.Core.Taskbar;
 /// newer is waiting. A call that <see cref="RestoreAsync"/> or <see cref="Dispose"/> cancelled ends as
 /// <see cref="TaskbarResult.Applied"/> without a <see cref="Completed"/> event.
 /// </remarks>
-public sealed class TaskbarController(ITaskbarEngine engine, IClock clock, Func<TimeSpan, Task> delay) : ITaskbarController
+public sealed class TaskbarController(ITaskbarEngine engine, IClock clock, Func<TimeSpan, Task> delay, Action<string>? log = null)
+    : ITaskbarController
 {
     private const int TimedOut = unchecked((int)0x80070102);        // HRESULT_FROM_WIN32(WAIT_TIMEOUT)
     private const int OtherVersionLoaded = unchecked((int)0x80070666); // HRESULT_FROM_WIN32(ERROR_PRODUCT_VERSION)
@@ -169,7 +169,7 @@ public sealed class TaskbarController(ITaskbarEngine engine, IClock clock, Func<
         }
         catch (Exception ex) // e.g. the DLL file is locked or blocked by antivirus; the worker must survive anything
         {
-            Trace.TraceError($"Taskbar: {ex}");
+            Log($"failed: {ex}");
             result = TaskbarResult.Failed;
         }
 
@@ -194,11 +194,17 @@ public sealed class TaskbarController(ITaskbarEngine engine, IClock clock, Func<
             if (engine.IsOtherToolRunning()) return TaskbarResult.OtherToolRunning;
 
             nint taskbar = engine.FindTaskbar();
+            bool restartsTooOften;
             lock (_gate)
             {
                 if (Overtaken) return null;
-                if (!MayUse(taskbar)) return TaskbarResult.Failed;
-                if (taskbar != 0 && taskbar == _attachedTo) break;
+                restartsTooOften = !MayUse(taskbar);
+                if (!restartsTooOften && taskbar != 0 && taskbar == _attachedTo) break;
+            }
+            if (restartsTooOften)
+            {
+                Log($"Explorer restarted {MaxRestarts} times within {RestartWindow.TotalSeconds:0} s, giving up");
+                return TaskbarResult.Failed;
             }
 
             int hr = TimedOut; // no taskbar right now: Explorer is restarting, look again later
@@ -217,6 +223,7 @@ public sealed class TaskbarController(ITaskbarEngine engine, IClock clock, Func<
                     break;
                 }
             }
+            Log(taskbar == 0 ? $"attempt {attempt}: no taskbar" : $"attempt {attempt}: attach 0x{hr:X8}");
             if (hr == OtherVersionLoaded) return TaskbarResult.RestartNeeded;
             if (hr != TimedOut || attempt == MaxAttachAttempts) return TaskbarResult.Failed;
             if (!await WaitToRetryAsync().ConfigureAwait(false)) return null;
@@ -229,7 +236,10 @@ public sealed class TaskbarController(ITaskbarEngine engine, IClock clock, Func<
             job.TakesNewerLook = false;
             look = job.Look!.Value;
         }
-        return engine.Apply(look) >= 0 ? TaskbarResult.Applied : TaskbarResult.Failed;
+        int applied = engine.Apply(look);
+        if (applied >= 0) return TaskbarResult.Applied;
+        Log($"apply 0x{applied:X8}");
+        return TaskbarResult.Failed;
     }
 
     /// <summary>
@@ -297,7 +307,7 @@ public sealed class TaskbarController(ITaskbarEngine engine, IClock clock, Func<
         }
         catch (Exception ex) // a handler that fails while the app closes must not stop the worker
         {
-            Trace.TraceError($"Taskbar: {ex}");
+            Log($"handler failed: {ex}");
         }
     }
 
@@ -306,11 +316,19 @@ public sealed class TaskbarController(ITaskbarEngine engine, IClock clock, Func<
         if (!_mayBeChanged) return;
         try
         {
-            if (engine.Restore() >= 0) _mayBeChanged = false;
+            int hr = engine.Restore();
+            if (hr >= 0) _mayBeChanged = false;
+            else Log($"restore 0x{hr:X8}");
         }
         catch (Exception ex)
         {
-            Trace.TraceError($"Taskbar: {ex}");
+            Log($"restore failed: {ex}");
         }
+    }
+
+    /// <summary>Only problems are logged. Never call with _gate held: the log is a file.</summary>
+    private void Log(string message)
+    {
+        try { log?.Invoke(message); } catch (Exception) { /* diagnostics must not stop the worker */ }
     }
 }

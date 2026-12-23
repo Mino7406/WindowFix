@@ -38,6 +38,7 @@ HRESULT __stdcall WfTaskbar_GetVersion(uint32_t* version);
 HRESULT __stdcall WfTaskbar_Attach(HWND taskbar, DWORD hostPid, DWORD timeoutMs);
 
 // Applies to every taskbar on every monitor, and to taskbars that show up later. Returns without waiting for a repaint.
+//   S_FALSE   ignored: another process attached after this one (same for WfTaskbar_Restore)
 HRESULT __stdcall WfTaskbar_Apply(const WfTaskbarAppearance* appearance);
 
 // Puts the original background and top line back on every taskbar. The DLL stays loaded but idle.
