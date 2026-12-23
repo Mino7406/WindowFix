@@ -1,3 +1,4 @@
+using WindowFix.Core.Lock;
 using WindowFix.Core.Model;
 
 namespace WindowFix.Core.Taskbar;
@@ -56,20 +57,7 @@ public interface ITaskbarController : IDisposable
 
 public static class TaskbarControllers
 {
-    /// <summary>The controller the app uses. Placeholder until the core task replaces the body.</summary>
-    public static ITaskbarController CreateDefault() => new UnavailableTaskbarController();
-
-    private sealed class UnavailableTaskbarController : ITaskbarController
-    {
-        public bool IsSupported => false;
-        public event Action<TaskbarResult>? Completed;
-        public Task<TaskbarResult> ApplyAsync(TaskbarAppearance appearance)
-        {
-            Completed?.Invoke(TaskbarResult.Unsupported);
-            return Task.FromResult(TaskbarResult.Unsupported);
-        }
-        public Task RestoreAsync() => Task.CompletedTask;
-        public void OnTaskbarCreated() { }
-        public void Dispose() { }
-    }
+    /// <summary>The controller the app uses. Creating it touches nothing; the DLL is only unpacked by the first apply.</summary>
+    public static ITaskbarController CreateDefault() =>
+        new TaskbarController(new NativeTaskbarEngine(), SystemClock.Instance, Task.Delay);
 }

@@ -75,7 +75,7 @@ public static class StartupRegistration
         return string.Equals(Norm(a), Norm(b), StringComparison.OrdinalIgnoreCase);
     }
 
-    /// <summary>Runs at Windows start when the lock is on (it needs a live process) or a startup preset is set.</summary>
+    /// <summary>Runs at Windows start when the lock or the transparent taskbar is on (both need a live process) or a startup preset is set.</summary>
     public static void Sync(AppSettings s, string exePath, IRunKey key) => Sync(s, exePath, key, null, selfElevated: false);
 
     /// <summary>
@@ -85,7 +85,7 @@ public static class StartupRegistration
     /// </summary>
     public static void Sync(AppSettings s, string exePath, IRunKey key, IElevatedTasks? tasks, bool selfElevated)
     {
-        bool boot = s.LockEnabled || s.StartupPresetId is not null;
+        bool boot = s.LockEnabled || s.StartupPresetId is not null || s.TaskbarEnabled;
 
         if (s.AlwaysAdmin)
         {
