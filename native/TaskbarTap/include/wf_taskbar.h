@@ -16,7 +16,7 @@ typedef enum WfTaskbarStyle
 {
     WfTaskbarStyle_Clear = 0, // plain colour using the alpha of tintArgb
     WfTaskbarStyle_Glass = 1, // acrylic tinted with tintArgb; Windows shows tintArgb flat when transparency effects are off
-    WfTaskbarStyle_Blur = 2,  // what is behind the taskbar, blurred, under tintArgb
+    WfTaskbarStyle_Blur = 2,  // what is behind the taskbar, blurred, under tintArgb; same fallback as Glass
     WfTaskbarStyle_Normal = 3 // Windows' own background (tintArgb unused); hideTopLine still counts
 } WfTaskbarStyle;
 
@@ -44,11 +44,14 @@ HRESULT __stdcall WfTaskbar_Attach(HWND taskbar, DWORD hostPid, DWORD timeoutMs)
 HRESULT __stdcall WfTaskbar_Apply(const WfTaskbarAppearance* appearance);
 
 // Same for a single taskbar window (Shell_TrayWnd or Shell_SecondaryTrayWnd). Its look stays until the next ApplyTo for it
-// or the next WfTaskbar_Apply, which sets every taskbar again. Taskbars that show up later get the WfTaskbar_Apply look.
+// or the next WfTaskbar_Apply or WfTaskbar_Restore, or until the host ends. Taskbars that show up later get the
+// WfTaskbar_Apply look. To follow a situation call only this: Apply first would show the common look for a moment.
+//   S_OK                                  also for a window that has not drawn its content yet: used once it does
 //   HRESULT_FROM_WIN32(ERROR_NOT_FOUND)   0x80070490: no such taskbar (any more)
+//   E_FAIL                                0x80004005: its background is not found yet; remembered, call again to retry
 HRESULT __stdcall WfTaskbar_ApplyTo(HWND taskbar, const WfTaskbarAppearance* appearance);
 
-// Puts the original background and top line back on every taskbar. The DLL stays loaded but idle.
+// Puts the original background and top line back on every taskbar and forgets single looks. The DLL stays loaded but idle.
 HRESULT __stdcall WfTaskbar_Restore(void);
 
 #ifdef __cplusplus
