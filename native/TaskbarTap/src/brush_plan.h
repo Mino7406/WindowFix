@@ -19,7 +19,7 @@ namespace wf
         Original, // leave Windows' own brush alone
         Solid,
         Acrylic,
-        Blur,
+        Blur, // acrylic without the layer that evens out how bright the background is
     };
 
     struct BrushPlan
@@ -46,6 +46,16 @@ namespace wf
             return {};
         if (part == Part::TopLine)
             return look->hideTopLine ? BrushPlan{BrushKind::Solid, 0} : BrushPlan{};
-        return {look->style == WfTaskbarStyle_Glass ? BrushKind::Acrylic : BrushKind::Solid, look->tintArgb};
+        switch (look->style)
+        {
+        case WfTaskbarStyle_Clear:
+            return {BrushKind::Solid, look->tintArgb};
+        case WfTaskbarStyle_Glass:
+            return {BrushKind::Acrylic, look->tintArgb};
+        case WfTaskbarStyle_Blur:
+            return {BrushKind::Blur, look->tintArgb};
+        default:
+            return {};
+        }
     }
 }

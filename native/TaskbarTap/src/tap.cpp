@@ -65,12 +65,11 @@ namespace wf
                         painter.ElementRemoved(element.Handle);
                     else if (const auto part = PartFromName(element.Name ? element.Name : L""))
                     {
-                        winrt::Windows::Foundation::IInspectable object{nullptr};
-                        winrt::check_hresult(diagnostics_->GetIInspectableFromHandle(element.Handle,
-                            reinterpret_cast<::IInspectable**>(winrt::put_abi(object))));
-                        if (const auto shape = object.try_as<winrt::Windows::UI::Xaml::Shapes::Shape>())
+                        if (const auto shape = Object(element.Handle).try_as<winrt::Windows::UI::Xaml::Shapes::Shape>())
                             painter.ShapeAdded(element.Handle, *part, shape);
                     }
+                    else if (element.Type && wcscmp(element.Type, winrt::name_of<Source>().data()) == 0)
+                        painter.SourceAdded(Object(element.Handle).as<Source>());
                 }
                 catch (...)
                 {
@@ -84,6 +83,16 @@ namespace wf
             }
 
         private:
+            using Source = winrt::Windows::UI::Xaml::Hosting::DesktopWindowXamlSource;
+
+            winrt::Windows::Foundation::IInspectable Object(InstanceHandle handle) const
+            {
+                winrt::Windows::Foundation::IInspectable object{nullptr};
+                winrt::check_hresult(diagnostics_->GetIInspectableFromHandle(handle,
+                    reinterpret_cast<::IInspectable**>(winrt::put_abi(object))));
+                return object;
+            }
+
             winrt::com_ptr<IXamlDiagnostics> diagnostics_;
         };
 

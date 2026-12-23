@@ -2,6 +2,7 @@
 #pragma once
 
 #include "brush_plan.h"
+#include "looks.h"
 #include "server.h"
 #include "xaml.h"
 
@@ -9,7 +10,7 @@
 #include <map>
 #include <memory>
 #include <mutex>
-#include <optional>
+#include <vector>
 
 namespace wf
 {
@@ -23,11 +24,12 @@ namespace wf
     public:
         // Server thread. These only post work to the UI threads.
         ServerState State() override;
-        void Apply(const WfTaskbarAppearance& look) override { Want(look); }
-        Reply ApplyTo(HWND, const WfTaskbarAppearance&) override { return Reply::Failed; }
-        void Restore() override { Want(std::nullopt); }
+        void Apply(const WfTaskbarAppearance& look) override { SetAll(look); }
+        Reply ApplyTo(HWND taskbar, const WfTaskbarAppearance& look) override;
+        void Restore() override { SetAll(std::nullopt); }
 
-        // UI thread that owns the element.
+        // UI thread that owns the element. A taskbar window shows its XAML through a source, which is reported first.
+        void SourceAdded(const winrt::Windows::UI::Xaml::Hosting::DesktopWindowXamlSource& source);
         void ShapeAdded(uint64_t handle, Part part, const winrt::Windows::UI::Xaml::Shapes::Shape& shape);
         void ElementRemoved(uint64_t handle);
 
@@ -40,9 +42,9 @@ namespace wf
             winrt::Windows::UI::Xaml::Shapes::Shape shape{nullptr};
             winrt::event_token loaded{};  // set while waiting for the element to load
             bool onTaskbar = false;       // found inside a TaskbarFrame
+            HWND taskbar = nullptr;       // the window that frame is in
             bool removed = false;         // left the tree; cleaned up on the next refresh
             bool covered = false;         // the fill was set after us, so ours may have to go on top again
-            uint64_t request = 0;         // the last one that was painted
             ULONGLONG coveringSince = 0;
             int coveredAgain = 0;         // times ours went on top again since then
             BrushPlan plan{};
@@ -58,22 +60,28 @@ namespace wf
             std::map<uint64_t, Piece> pieces; // only touched on that thread
         };
 
-        void Want(const std::optional<WfTaskbarAppearance>& look);
+        using Sources = std::vector<winrt::weak_ref<winrt::Windows::UI::Xaml::Hosting::DesktopWindowXamlSource>>;
+
+        void SetAll(const Looks::Look& look);
+        void QueueRefreshes();
         void QueueRefresh(UiThread& thread);
         void Refresh(UiThread& thread);
         UiThread* CurrentThread();
 
         void ShapeLoaded(UiThread& thread, uint64_t handle);
         void FillChanged(UiThread& thread, uint64_t handle);
-        void Paint(UiThread& thread, uint64_t handle, Piece& piece, const BrushPlan& plan, uint64_t request);
+        HWND TaskbarOf(const winrt::Windows::UI::Xaml::Shapes::Shape& shape);
+        void Paint(UiThread& thread, uint64_t handle, Piece& piece, const BrushPlan& plan);
+        static void Cover(Piece& piece, const winrt::Windows::UI::Xaml::Media::Brush& brush);
         static bool MayCoverAgain(Piece& piece);
         static void Unpaint(Piece& piece);
 
         std::mutex lock_;
-        std::optional<WfTaskbarAppearance> wanted_;            // guarded by lock_
-        uint64_t request_ = 0;                                 // counts the changes of wanted_; guarded by lock_
-        std::map<DWORD, std::unique_ptr<UiThread>> threads_;   // guarded by lock_; never freed
+        Looks looks_;                                        // guarded by lock_
+        std::map<DWORD, Sources> sources_;                   // by UI thread; guarded by lock_, but only used outside it
+        std::map<DWORD, std::unique_ptr<UiThread>> threads_; // guarded by lock_; never freed
         std::atomic<int> backgrounds_ = 0;
         std::atomic<bool> watchFailed_ = false;
+        std::atomic<bool> unknownTaskbar_ = false; // the window of some taskbar could not be found
     };
 }

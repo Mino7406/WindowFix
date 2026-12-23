@@ -50,7 +50,7 @@ namespace wf
             SetWindowLongPtrW(window, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(create->lpCreateParams));
         }
         auto* server = reinterpret_cast<TaskbarServer*>(GetWindowLongPtrW(window, GWLP_USERDATA));
-        if (server && message >= kMsgHello && message <= kMsgRestore)
+        if (server && message >= kMsgHello && message <= kMsgApplyTo)
         {
             try
             {
@@ -79,6 +79,11 @@ namespace wf
                 return static_cast<LRESULT>(Reply::NotCurrentHost);
             sink_.Apply({sizeof(WfTaskbarAppearance), ApplyStyle(w), static_cast<uint32_t>(l), ApplyHidesTopLine(w) ? 1u : 0u});
             return static_cast<LRESULT>(Reply::Done);
+        case kMsgApplyTo:
+            if (ticket_ == 0 || ApplyTicket(w) != ticket_)
+                return static_cast<LRESULT>(Reply::NotCurrentHost);
+            return static_cast<LRESULT>(sink_.ApplyTo(TargetTaskbar(l),
+                {sizeof(WfTaskbarAppearance), ApplyStyle(w), TargetTint(l), ApplyHidesTopLine(w) ? 1u : 0u}));
         case kMsgRestore:
             if (ticket_ == 0 || w != ticket_)
                 return static_cast<LRESULT>(Reply::NotCurrentHost);

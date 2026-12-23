@@ -406,6 +406,10 @@ TEST(Glass_IsTinted)
 TEST(Blur_SmearsWhatIsBehind)
 {
     StripedDesktop();
+    struct Undo // also when a check fails: the later cases expect the plain desktop
+    {
+        ~Undo() { PlainDesktop(); }
+    } undo;
     Apply(WfTaskbarStyle_Clear, 0);
     CHECK(WaitUntil([] { return Spread(Capture(tray)) > 200; }, 10000));
     Sleep(500);

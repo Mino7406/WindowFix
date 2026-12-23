@@ -1,8 +1,11 @@
 #include "painter.h"
 
-#include <vector>
+#include <windows.ui.xaml.hosting.desktopwindowxamlsource.h>
+
+#include <string_view>
 
 using namespace winrt::Windows::UI::Xaml;
+using namespace winrt::Windows::UI::Xaml::Hosting;
 using namespace winrt::Windows::UI::Xaml::Media;
 using namespace winrt::Windows::UI::Xaml::Media::Animation;
 using winrt::Windows::UI::Core::CoreDispatcherPriority;
@@ -40,6 +43,8 @@ namespace wf
             {
                 AcrylicBrush acrylic;
                 acrylic.BackgroundSource(AcrylicBackgroundSource::Backdrop);
+                if (plan.kind == BrushKind::Blur)
+                    acrylic.TintLuminosityOpacity(0.0);
                 brush = acrylic;
             }
             Tint(brush, plan);
@@ -69,6 +74,18 @@ namespace wf
                     return true;
             return false;
         }
+
+        // A taskbar window of this Explorer. Its content need not be there yet.
+        bool IsTaskbar(HWND window)
+        {
+            DWORD pid = 0;
+            wchar_t name[64]{};
+            GetWindowThreadProcessId(window, &pid);
+            if (pid != GetCurrentProcessId() || !GetClassNameW(window, name, ARRAYSIZE(name)))
+                return false;
+            // Shell_TrayWnd on the main monitor, Shell_SecondaryTrayWnd on the others.
+            return std::wstring_view(name).ends_with(L"TrayWnd");
+        }
     }
 
     ServerState Painter::State()
@@ -78,13 +95,36 @@ namespace wf
         return watchFailed_ ? ServerState::Failed : ServerState::Starting;
     }
 
-    void Painter::Want(const std::optional<WfTaskbarAppearance>& look)
+    void Painter::SetAll(const Looks::Look& look)
+    {
+        {
+            const std::scoped_lock hold(lock_);
+            if (!looks_.SetAll(look))
+                return;
+        }
+        QueueRefreshes();
+    }
+
+    Reply Painter::ApplyTo(HWND taskbar, const WfTaskbarAppearance& look)
+    {
+        if (!IsTaskbar(taskbar))
+            return Reply::NoSuchTaskbar;
+        if (unknownTaskbar_)
+            return Reply::Failed; // it might be this one
+        {
+            const std::scoped_lock hold(lock_);
+            if (!looks_.SetOne(taskbar, look))
+                return Reply::Done;
+        }
+        QueueRefreshes();
+        return Reply::Done;
+    }
+
+    void Painter::QueueRefreshes()
     {
         std::vector<UiThread*> threads;
         {
             const std::scoped_lock hold(lock_);
-            wanted_ = look;
-            ++request_;
             for (const auto& [id, thread] : threads_)
                 threads.push_back(thread.get());
         }
@@ -98,7 +138,7 @@ namespace wf
         {
             const std::scoped_lock hold(lock_);
             if (thread.refreshQueued)
-                return; // that refresh will read the newest look
+                return; // that refresh will read the newest looks
             thread.refreshQueued = true;
             dispatcher = thread.dispatcher;
         }
@@ -123,13 +163,11 @@ namespace wf
 
     void Painter::Refresh(UiThread& thread)
     {
-        std::optional<WfTaskbarAppearance> wanted;
-        uint64_t request = 0;
+        Looks looks;
         {
             const std::scoped_lock hold(lock_);
             thread.refreshQueued = false;
-            wanted = wanted_;
-            request = request_;
+            looks = looks_;
         }
         for (auto at = thread.pieces.begin(); at != thread.pieces.end();)
         {
@@ -139,7 +177,7 @@ namespace wf
                 if (piece.removed)
                     Unpaint(piece);
                 else if (piece.onTaskbar)
-                    Paint(thread, at->first, piece, PlanBrush(piece.part, wanted), request);
+                    Paint(thread, at->first, piece, PlanBrush(piece.part, looks.For(piece.taskbar)));
             }
             catch (...)
             {
@@ -154,6 +192,43 @@ namespace wf
         const std::scoped_lock hold(lock_);
         const auto found = threads_.find(GetCurrentThreadId());
         return found == threads_.end() ? nullptr : found->second.get();
+    }
+
+    void Painter::SourceAdded(const DesktopWindowXamlSource& source)
+    {
+        Sources sources;
+        {
+            const std::scoped_lock hold(lock_);
+            sources = sources_[GetCurrentThreadId()];
+        }
+        std::erase_if(sources, [&](const auto& known) {
+            const DesktopWindowXamlSource alive = known.get();
+            return !alive || alive == source; // reported again to a second connection
+        });
+        sources.push_back(source);
+        const std::scoped_lock hold(lock_);
+        sources_[GetCurrentThreadId()].swap(sources);
+    }
+
+    HWND Painter::TaskbarOf(const Shape& shape)
+    {
+        Sources sources;
+        {
+            const std::scoped_lock hold(lock_);
+            sources = sources_[GetCurrentThreadId()];
+        }
+        const XamlRoot root = shape.XamlRoot();
+        for (const auto& known : sources)
+        {
+            const DesktopWindowXamlSource source = known.get();
+            const UIElement content = source ? source.Content() : nullptr;
+            if (!content || content.XamlRoot() != root)
+                continue;
+            HWND island = nullptr;
+            winrt::check_hresult(source.as<IDesktopWindowXamlSourceNative>()->get_WindowHandle(&island));
+            return GetAncestor(island, GA_ROOT);
+        }
+        return nullptr;
     }
 
     void Painter::ShapeAdded(uint64_t handle, Part part, const Shape& shape)
@@ -208,6 +283,15 @@ namespace wf
             return;
         }
         piece.onTaskbar = true;
+        try
+        {
+            piece.taskbar = TaskbarOf(piece.shape);
+        }
+        catch (...)
+        {
+        }
+        if (!piece.taskbar)
+            unknownTaskbar_ = true;
         if (piece.part == Part::Background)
             ++backgrounds_;
         QueueRefresh(thread);
@@ -240,7 +324,7 @@ namespace wf
     }
 
     // Windows sets the fill a few times when the theme changes. Whoever does it far more often is another tool that puts
-    // its own fill back each time: let that one win instead of repainting Explorer for ever. The next request tries again.
+    // its own fill back each time: let that one win instead of repainting Explorer for ever. The next look tries again.
     bool Painter::MayCoverAgain(Piece& piece)
     {
         constexpr int kMost = 20;
@@ -256,47 +340,54 @@ namespace wf
         return ++piece.coveredAgain <= kMost;
     }
 
-    void Painter::Paint(UiThread& thread, uint64_t handle, Piece& piece, const BrushPlan& plan, uint64_t request)
+    void Painter::Paint(UiThread& thread, uint64_t handle, Piece& piece, const BrushPlan& plan)
     {
-        if (std::exchange(piece.request, request) != request)
-        {
-            piece.coveredAgain = 0;
-            piece.covered = true; // look below whether something lies on top
-        }
         if (plan.kind == BrushKind::Original)
         {
             Unpaint(piece);
             return;
         }
-        if (piece.brush && piece.plan.kind == plan.kind)
-        {
-            if (piece.plan != plan)
-                Tint(piece.brush, plan);
-            piece.plan = plan;
-            if (std::exchange(piece.covered, false) && piece.shape.Fill() != piece.brush && MayCoverAgain(piece))
-            {
-                piece.overlay.Stop();
-                piece.overlay.Begin();
-            }
-            return;
-        }
+        const bool changed = piece.plan != plan;
+        if (changed)
+            piece.coveredAgain = 0;
 
-        Unpaint(piece);
-        const Brush brush = MakeBrush(plan);
-        piece.overlay = MakeOverlay(piece.shape, brush);
-        piece.brush = brush;
+        if (piece.plan.kind != plan.kind)
+            Cover(piece, MakeBrush(plan));
+        else
+        {
+            if (changed)
+                Tint(piece.brush, plan);
+            // Something else may lie on top: either it was reported, or an earlier look gave in to it.
+            const bool covered = std::exchange(piece.covered, false) || changed;
+            if (covered && piece.shape.Fill() != piece.brush && MayCoverAgain(piece))
+                Cover(piece, piece.brush);
+        }
         piece.plan = plan;
-        piece.fillWatch = piece.shape.RegisterPropertyChangedCallback(Shape::FillProperty(),
-            [this, &thread, handle](auto&&, auto&&) {
-                try
-                {
-                    FillChanged(thread, handle);
-                }
-                catch (...)
-                {
-                }
-            });
-        piece.overlay.Begin();
+
+        if (!piece.fillWatch)
+            piece.fillWatch = piece.shape.RegisterPropertyChangedCallback(Shape::FillProperty(),
+                [this, &thread, handle](auto&&, auto&&) {
+                    try
+                    {
+                        FillChanged(thread, handle);
+                    }
+                    catch (...)
+                    {
+                    }
+                });
+    }
+
+    // The new overlay takes the property over from the old one, which can then be stopped without uncovering the
+    // original, not even for a frame.
+    void Painter::Cover(Piece& piece, const Brush& brush)
+    {
+        const Storyboard overlay = MakeOverlay(piece.shape, brush);
+        overlay.Begin();
+        const Storyboard before = std::exchange(piece.overlay, overlay);
+        piece.brush = brush;
+        piece.covered = false;
+        if (before)
+            before.Stop();
     }
 
     void Painter::Unpaint(Piece& piece)
@@ -309,6 +400,7 @@ namespace wf
         piece.brush = nullptr;
         piece.plan = {};
         piece.covered = false;
+        piece.coveredAgain = 0;
         if (overlay)
             overlay.Stop();
     }

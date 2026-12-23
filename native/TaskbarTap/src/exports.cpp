@@ -1,4 +1,4 @@
-// The four functions WindowFix calls. They run inside WindowFix, not inside Explorer.
+// The five functions WindowFix calls. They run inside WindowFix, not inside Explorer.
 #include "host_client.h"
 #include "injector.h"
 #include "wf_taskbar.h"
@@ -8,6 +8,11 @@ static_assert(sizeof(WfTaskbarAppearance) == 16);
 namespace
 {
     wf::HostClient client; // nothing to clean up at exit
+
+    bool Valid(const WfTaskbarAppearance* look)
+    {
+        return look && look->size == sizeof(WfTaskbarAppearance) && look->style <= WfTaskbarStyle_Normal;
+    }
 
     template <typename F>
     HRESULT Guarded(F&& body) noexcept
@@ -40,14 +45,16 @@ HRESULT __stdcall WfTaskbar_Attach(HWND taskbar, DWORD hostPid, DWORD timeoutMs)
 
 HRESULT __stdcall WfTaskbar_Apply(const WfTaskbarAppearance* appearance)
 {
-    if (!appearance || appearance->size != sizeof(WfTaskbarAppearance) || appearance->style > WfTaskbarStyle_Glass)
+    if (!Valid(appearance))
         return E_INVALIDARG;
     return Guarded([&] { return client.Apply(*appearance); });
 }
 
-HRESULT __stdcall WfTaskbar_ApplyTo(HWND, const WfTaskbarAppearance*)
+HRESULT __stdcall WfTaskbar_ApplyTo(HWND taskbar, const WfTaskbarAppearance* appearance)
 {
-    return E_NOTIMPL;
+    if (!taskbar || !Valid(appearance))
+        return E_INVALIDARG;
+    return Guarded([&] { return client.ApplyTo(taskbar, *appearance); });
 }
 
 HRESULT __stdcall WfTaskbar_Restore()

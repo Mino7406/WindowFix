@@ -29,6 +29,8 @@ namespace wf
     inline constexpr UINT kMsgApply = WM_APP + 3;
     // wParam: ticket -> Reply
     inline constexpr UINT kMsgRestore = WM_APP + 4;
+    // wParam: PackApply(ticket, look), lParam: PackTarget(taskbar, tintArgb) -> Reply
+    inline constexpr UINT kMsgApplyTo = WM_APP + 5;
 
     // 0 is left out on purpose: that is what a failed or unknown message returns.
     enum class Reply : LRESULT
@@ -36,7 +38,7 @@ namespace wf
         Done = 1,
         NotCurrentHost = 2, // another host has attached since; nothing was changed
         Failed = 3,
-        NoSuchTaskbar = 4,
+        NoSuchTaskbar = 4, // kMsgApplyTo only
     };
 
     constexpr LRESULT MakeHello(uint32_t version, ServerState state)
@@ -56,4 +58,15 @@ namespace wf
     constexpr uint32_t ApplyTicket(WPARAM w) { return static_cast<uint32_t>(w >> 32); }
     constexpr uint32_t ApplyStyle(WPARAM w) { return static_cast<uint32_t>(w & 0xFFu); }
     constexpr bool ApplyHidesTopLine(WPARAM w) { return (w & 0x100u) != 0; }
+
+    // Window handles have 32 significant bits, also in 64-bit processes.
+    inline LPARAM PackTarget(HWND taskbar, uint32_t tint)
+    {
+        return static_cast<LPARAM>((static_cast<uint64_t>(HandleToULong(taskbar)) << 32) | tint);
+    }
+    inline HWND TargetTaskbar(LPARAM l)
+    {
+        return static_cast<HWND>(LongToHandle(static_cast<LONG>(static_cast<uint64_t>(l) >> 32)));
+    }
+    constexpr uint32_t TargetTint(LPARAM l) { return static_cast<uint32_t>(l); }
 }
