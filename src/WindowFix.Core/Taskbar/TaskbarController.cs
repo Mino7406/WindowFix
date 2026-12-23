@@ -20,6 +20,7 @@ public sealed class TaskbarController : ITaskbarController
     private const int TimedOut = unchecked((int)0x80070102);           // HRESULT_FROM_WIN32(WAIT_TIMEOUT)
     private const int OtherVersionLoaded = unchecked((int)0x80070666); // HRESULT_FROM_WIN32(ERROR_PRODUCT_VERSION)
     private const int NoSuchTaskbar = unchecked((int)0x80070490);      // HRESULT_FROM_WIN32(ERROR_NOT_FOUND)
+    private const int BackgroundNotFound = unchecked((int)0x80004005); // E_FAIL, from ApplyTo only: another call looks again
 
     private const int AttachTimeoutMs = 5000;
     private const int MaxAttachAttempts = 3;
@@ -65,7 +66,8 @@ public sealed class TaskbarController : ITaskbarController
     private bool _mayBeChanged;
     private bool _showing;               // the last apply worked, so the two fields below are what the taskbars show
     private TaskbarAppearance _everywhere;
-    private readonly Dictionary<nint, TaskbarAppearance> _single = [];
+    private readonly Dictionary<nint, TaskbarAppearance?> _single = []; // null = skipped, so nobody knows
+    private readonly HashSet<nint> _loggedNotFound = []; // one line per taskbar is enough
 
     /// <param name="log">Gets one line per problem, from a background thread.</param>
     public TaskbarController(ITaskbarEngine engine, ITaskbarSensor sensor, IClock clock, Func<TimeSpan, Task> delay, Action<string>? log = null)
@@ -458,16 +460,37 @@ public sealed class TaskbarController : ITaskbarController
             _single.Clear(); // the DLL forgets single looks too
         }
 
+        bool again = false;
         foreach (var (taskbar, look) in target.Single)
         {
-            if (look == _single.GetValueOrDefault(taskbar, _everywhere)) continue;
+            if (look == _single.GetValueOrDefault(taskbar, _everywhere)) continue; // never true for null
             int hr = _engine.ApplyTo(taskbar, look);
-            if (hr == NoSuchTaskbar) _single.Remove(taskbar); // its monitor was just unplugged; the next reading leaves it out
+            if (hr is NoSuchTaskbar or BackgroundNotFound)
+            {
+                // Its monitor was just unplugged or plugged in. That must not switch the whole feature off.
+                _single[taskbar] = null;
+                if (hr == NoSuchTaskbar) continue; // the next reading leaves it out
+                again = true;
+                if (_loggedNotFound.Add(taskbar)) Log($"taskbar 0x{taskbar:X}: background not found yet");
+            }
             else if (hr < 0) return hr;
             else _single[taskbar] = look;
         }
 
+        if (again) RepeatNextReading();
         return 0;
+    }
+
+    private void RepeatNextReading()
+    {
+        try
+        {
+            _sensor.RepeatNextReading();
+        }
+        catch (Exception ex)
+        {
+            Log($"watch failed: {ex}");
+        }
     }
 
     /// <summary>Situations are an extra: a problem with watching them must not stop the taskbar from being changed.</summary>

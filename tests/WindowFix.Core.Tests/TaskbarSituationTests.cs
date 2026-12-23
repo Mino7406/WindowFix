@@ -212,6 +212,21 @@ public sealed class TaskbarSituationTests
     // ---- how often to look ----
 
     [Fact]
+    public void Filter_ReportsChangesAndRepeatsOnlyOnRequest()
+    {
+        TaskbarReading[] Reading(bool visible) => [new(100, new TaskbarSituation { Visible = visible })];
+        var filter = new ReadingFilter();
+        Assert.True(filter.IsNews(Reading(false))); // the first one always
+        Assert.False(filter.IsNews(Reading(false)));
+        Assert.True(filter.IsNews(Reading(true)));
+        Assert.False(filter.IsNews(Reading(true)));
+
+        filter.Repeat();
+        Assert.True(filter.IsNews(Reading(true)));
+        Assert.False(filter.IsNews(Reading(true))); // once
+    }
+
+    [Fact]
     public void Pacer_FirstEvent_LooksAtOnceAndOnceMoreAfterSettling()
     {
         var p = new ReadPacer(80);

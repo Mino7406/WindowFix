@@ -19,6 +19,11 @@ internal sealed class FakeTaskbarSensor : ITaskbarSensor
         lock (_gate) _requests.Add((what, taskbar));
     }
 
+    public int RepeatRequests => Volatile.Read(ref _repeatRequests);
+    private int _repeatRequests;
+
+    public void RepeatNextReading() => Interlocked.Increment(ref _repeatRequests);
+
     public void Raise(params (nint Taskbar, TaskbarSituation Situation)[] now) =>
         Changed?.Invoke([.. now.Select(n => new TaskbarReading(n.Taskbar, n.Situation))]);
 

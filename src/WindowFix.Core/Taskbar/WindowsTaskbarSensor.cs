@@ -26,6 +26,7 @@ internal sealed class WindowsTaskbarSensor(Action<string>? log = null) : ITaskba
 
     private readonly System.Threading.Lock _gate = new();
     private readonly AutoResetEvent _wake = new(false);
+    private readonly ReadingFilter _filter = new();
     // Guarded by _gate.
     private (TaskbarWatch What, nint Taskbar) _asked;
     private bool _running;
@@ -52,6 +53,8 @@ internal sealed class WindowsTaskbarSensor(Action<string>? log = null) : ITaskba
         }
     }
 
+    public void RepeatNextReading() => _filter.Repeat();
+
     public void Dispose()
     {
         lock (_gate) _disposed = true;
@@ -65,7 +68,6 @@ internal sealed class WindowsTaskbarSensor(Action<string>? log = null) : ITaskba
         {
             (TaskbarWatch What, nint Taskbar) active = default;
             var pacer = new ReadPacer(GapMs);
-            TaskbarReading[]? last = null;
             while (true)
             {
                 (TaskbarWatch What, nint Taskbar) asked;
@@ -83,7 +85,7 @@ internal sealed class WindowsTaskbarSensor(Action<string>? log = null) : ITaskba
                     session?.Dispose();
                     session = new Session(asked.What, asked.Taskbar);
                     active = asked;
-                    last = null; // report once even if nothing changed
+                    _filter.Repeat(); // report once even if nothing changed
                     pacer.Event(Environment.TickCount64);
                 }
 
@@ -94,11 +96,7 @@ internal sealed class WindowsTaskbarSensor(Action<string>? log = null) : ITaskba
                 {
                     var now = session.Read();
                     pacer.Read(Environment.TickCount64);
-                    if (last is null || !now.AsSpan().SequenceEqual(last))
-                    {
-                        last = now;
-                        Changed?.Invoke(now);
-                    }
+                    if (_filter.IsNews(now)) Changed?.Invoke(now);
                 }
             }
         }

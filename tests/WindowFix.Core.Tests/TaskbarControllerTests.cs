@@ -699,6 +699,73 @@ public sealed class TaskbarControllerTests : IDisposable
     }
 
     [Fact]
+    public async Task Situation_BackgroundNotFoundYet_SkipsOnlyThatTaskbarUntilTheNextReading()
+    {
+        await ApplySituations();
+        _engine.OnApplyTo = (taskbar, _) => taskbar == Second ? FakeTaskbarEngine.Fail : FakeTaskbarEngine.Ok; // monitor just plugged in
+
+        _sensor.Raise((Second, Visible), (Main, Visible));
+
+        WaitForCalls("ApplyTo 200 5", "ApplyTo 100 5");
+        AssertStaysAt("ApplyTo 200 5", "ApplyTo 100 5"); // no attaching again, no restore
+        Assert.Empty(_completed); // the switch must stay on
+        Assert.Equal(1, _sensor.RepeatRequests); // or it would keep the wrong look until something changes
+
+        _engine.OnApplyTo = (_, _) => FakeTaskbarEngine.Ok;
+        _sensor.Raise((Second, Visible), (Main, Visible));
+        WaitForCalls("ApplyTo 200 5", "ApplyTo 100 5", "ApplyTo 200 5");
+        AssertStaysAt("ApplyTo 200 5", "ApplyTo 100 5", "ApplyTo 200 5");
+        Assert.Equal(1, _sensor.RepeatRequests);
+    }
+
+    [Fact]
+    public async Task Situation_BackgroundNotFoundWhileGoingBack_IsSentAgain()
+    {
+        await ApplySituations();
+        _sensor.Raise((Main, Nothing), (Second, Visible));
+        WaitForCalls("ApplyTo 200 5");
+        _engine.OnApplyTo = (_, _) => FakeTaskbarEngine.Fail;
+        _sensor.Raise((Main, Nothing), (Second, Nothing));
+        WaitForCalls("ApplyTo 200 5", "ApplyTo 200 1");
+
+        _engine.OnApplyTo = (_, _) => FakeTaskbarEngine.Ok;
+        _sensor.Raise((Main, Nothing), (Second, Nothing)); // the look of all the others, but not known to be there
+
+        WaitForCalls("ApplyTo 200 5", "ApplyTo 200 1", "ApplyTo 200 1");
+    }
+
+    [Fact]
+    public async Task Situation_BackgroundNeverFound_IsLoggedOncePerTaskbar()
+    {
+        var log = new ConcurrentQueue<string>();
+        using var controller = new TaskbarController(_engine, _sensor, _clock, _ => Task.CompletedTask, log.Enqueue);
+        await controller.ApplyAsync(Situations()).WaitAsync(Safety);
+        _engine.Forget();
+        _engine.OnApplyTo = (_, _) => FakeTaskbarEngine.Fail;
+
+        for (int i = 1; i <= 5; i++)
+        {
+            _sensor.Raise((Main, i % 2 == 0 ? Visible : Maximized), (Second, Nothing));
+            Assert.True(SpinWait.SpinUntil(() => _engine.Count("ApplyTo") == i, Safety));
+        }
+        _sensor.Raise((Main, Nothing), (Second, Visible));
+        Assert.True(SpinWait.SpinUntil(() => log.Count == 2, Safety));
+
+        Assert.Equal(["taskbar 0x64: background not found yet", "taskbar 0xC8: background not found yet"], log);
+    }
+
+    [Fact]
+    public async Task Apply_BackgroundOfOneTaskbarNotFoundYet_IsStillApplied()
+    {
+        _engine.OnAttach = () => { _sensor.Raise((Second, Visible), (Main, Maximized)); return FakeTaskbarEngine.Ok; };
+        _engine.OnApplyTo = (taskbar, _) => taskbar == Second ? FakeTaskbarEngine.Fail : FakeTaskbarEngine.Ok;
+
+        Assert.Equal(TaskbarResult.Applied, await _controller.ApplyAsync(Situations()).WaitAsync(Safety));
+
+        Assert.Equal(["Attach 100", "Apply 1", "ApplyTo 200 5", "ApplyTo 100 6"], _engine.Calls);
+    }
+
+    [Fact]
     public async Task Situation_ExplorerJustDied_WaitsForTheNewOne()
     {
         await ApplySituations();
@@ -718,11 +785,13 @@ public sealed class TaskbarControllerTests : IDisposable
         Assert.Equal((TaskbarStateResolver.Needs(Situations()), (nint)101), _sensor.Watching);
     }
 
-    [Fact]
-    public async Task Situation_ApplyToKeepsFailing_IsReportedOnce()
+    [Theory]
+    [InlineData(FakeTaskbarEngine.Timeout)]
+    [InlineData(FakeTaskbarEngine.NotReady)]
+    public async Task Situation_ApplyToKeepsFailing_IsReportedOnce(int error)
     {
         await ApplySituations();
-        _engine.OnApplyTo = (_, _) => FakeTaskbarEngine.Fail;
+        _engine.OnApplyTo = (_, _) => error;
 
         _sensor.Raise((Main, Visible), (Second, Nothing));
 

@@ -40,6 +40,11 @@ public interface ITaskbarSensor : IDisposable
     /// </summary>
     /// <param name="taskbar">Main taskbar. A new one means Explorer restarted.</param>
     void Watch(TaskbarWatch what, nint taskbar);
+
+    /// <summary>
+    /// The next reading is reported even if nothing changed. It still waits for the next event; this alone wakes nothing.
+    /// </summary>
+    void RepeatNextReading();
 }
 
 public static class TaskbarStateResolver
@@ -138,6 +143,23 @@ internal static class TaskbarSituationRules
             });
         }
         return readings;
+    }
+}
+
+/// <summary>Lets a reading through when it differs from the one before, or once more on request (from any thread).</summary>
+internal sealed class ReadingFilter
+{
+    private TaskbarReading[]? _last;
+    private int _repeat;
+
+    public void Repeat() => Interlocked.Exchange(ref _repeat, 1);
+
+    public bool IsNews(TaskbarReading[] now)
+    {
+        bool repeat = Interlocked.Exchange(ref _repeat, 0) == 1;
+        if (!repeat && _last is not null && now.AsSpan().SequenceEqual(_last)) return false;
+        _last = now;
+        return true;
     }
 }
 
