@@ -7,7 +7,7 @@ using WindowFix.Core.Taskbar;
 namespace WindowFix;
 
 /// <summary>
-/// "투명 작업표시줄 켜기": connects the settings card and Windows' own events (Explorer restart, theme change) to the
+/// "투명 작업표시줄 켜기": connects the settings card and Windows' own events (Explorer restart, transparency effects) to the
 /// controller. Everything here runs on the UI thread and returns at once; the controller works in the background.
 /// While the feature has never been switched on it does nothing at all (no hidden window, no controller calls).
 /// </summary>
@@ -25,8 +25,8 @@ public sealed class TaskbarFeature : IDisposable
     private bool _applying;
     private bool _used;
     private bool _stopped;
-    private bool _light;
     private bool _transparency;
+    private TaskbarState? _preview;
 
     /// <param name="save">Saves the settings.</param>
     /// <param name="turnedOff">Called after the feature switched itself off (it could not be applied).</param>
@@ -45,6 +45,11 @@ public sealed class TaskbarFeature : IDisposable
 
     public bool IsSupported => _controller.IsSupported;
 
+    public bool IsEnabled => _settings().TaskbarEnabled;
+
+    /// <summary>The saved looks. Change them through <see cref="Edit"/>.</summary>
+    public TaskbarLooks Looks => _settings().TaskbarLooks;
+
     /// <summary>Outcome of the last attempt; null while the first one runs and after the user switched it off.</summary>
     public TaskbarResult? LastResult { get; private set; }
 
@@ -56,10 +61,16 @@ public sealed class TaskbarFeature : IDisposable
     {
         get
         {
-            var s = _settings();
-            bool solidGlass = s.TaskbarEnabled && s.TaskbarLooks.Desktop.Style is TaskbarStyle.Acrylic or TaskbarStyle.Blur && !TaskbarTheme.TransparencyEnabled();
+            bool solidGlass = IsEnabled && !TaskbarTheme.TransparencyEnabled() && Enum.GetValues<TaskbarState>().Any(ShowsGlass);
             return NoticeFor(IsSupported ? LastResult : TaskbarResult.Unsupported, solidGlass);
         }
+    }
+
+    /// <summary>A situation counts when it is in use, or being edited and so previewed right now.</summary>
+    private bool ShowsGlass(TaskbarState state)
+    {
+        var look = Looks.For(state);
+        return look.Style is TaskbarStyle.Blur or TaskbarStyle.Acrylic && (state == TaskbarState.Desktop || look.Enabled || state == _preview);
     }
 
     private static string NoticeFor(TaskbarResult? result, bool solidGlass) => result switch
@@ -88,27 +99,21 @@ public sealed class TaskbarFeature : IDisposable
         _save();
     }
 
-    public void SetStyle(TaskbarStyle style)
+    /// <summary>Changes the look of one situation and shows it right away.</summary>
+    /// <param name="save">False on every step of a drag; call <see cref="Save"/> when it is over.</param>
+    public void Edit(TaskbarState state, Action<TaskbarLook> change, bool save)
     {
-        _settings().TaskbarLooks.Desktop.Style = style;
-        Apply();
-        _save();
-    }
-
-    public void SetHideTopLine(bool hide)
-    {
-        _settings().TaskbarLooks.Desktop.ShowTopLine = !hide;
-        Apply();
-        _save();
-    }
-
-    /// <param name="save">False while the slider is being dragged; call <see cref="Save"/> when it is let go.</param>
-    public void SetStrength(int strength, bool save)
-    {
-        var look = _settings().TaskbarLooks.Desktop;
-        look.Argb = ((uint)Math.Round(strength * 2.55) << 24) | (look.Argb & 0xFFFFFFu);
+        change(Looks.For(state));
         Apply();
         if (save) _save();
+    }
+
+    /// <summary>Shows the look of this situation on every taskbar while the user edits it; null goes back to the real one.</summary>
+    public void Preview(TaskbarState? state)
+    {
+        if (_preview == state || state is not null && (!IsEnabled || _stopped)) return;
+        _preview = state;
+        _controller.Preview(state);
     }
 
     public void Save() => _save();
@@ -123,6 +128,7 @@ public sealed class TaskbarFeature : IDisposable
         _stopped = true;
         _request++;
         _applying = false;
+        Preview(null);
         try
         {
             // from a pool thread: this thread is blocked below, so nothing in there may depend on it
@@ -149,7 +155,6 @@ public sealed class TaskbarFeature : IDisposable
         if (!_settings().TaskbarEnabled || _stopped) return;
         _used = true;
         Listen();
-        _light = TaskbarTheme.IsLight();
         _transparency = TaskbarTheme.TransparencyEnabled();
         _applying = true;
         int request = ++_request;
@@ -168,6 +173,7 @@ public sealed class TaskbarFeature : IDisposable
     {
         _request++;
         _applying = false;
+        Preview(null);
         if (_used) _ = _controller.RestoreAsync();
     }
 
@@ -224,13 +230,15 @@ public sealed class TaskbarFeature : IDisposable
         return 0;
     }
 
-    /// <summary>Sent for every kind of Windows setting, so only a real change of the taskbar theme applies again.</summary>
+    /// <summary>
+    /// Sent for every kind of Windows setting. Only the transparency effects matter here: they decide whether glass can be
+    /// drawn and whether the card has to explain why not. Light and dark mode don't, colours are the user's own.
+    /// </summary>
     private void OnWindowsSettingChanged()
     {
-        if (!_settings().TaskbarEnabled || _stopped) return;
-        bool transparencyChanged = _transparency != TaskbarTheme.TransparencyEnabled();
-        if (transparencyChanged || _light != TaskbarTheme.IsLight()) Apply();
-        if (transparencyChanged) Changed?.Invoke();
+        if (!IsEnabled || _stopped || _transparency == TaskbarTheme.TransparencyEnabled()) return;
+        Apply();
+        Changed?.Invoke();
     }
 
     private const int WM_SETTINGCHANGE = 0x001A;
