@@ -4,6 +4,25 @@
 - 저장소: https://github.com/Mino7406/WindowFix — 브랜치 `main`
 - 이 문서는 사무실 PC 등 **이 대화를 모르는 다른 세션**이 바로 이어서 작업할 수 있게 쓴 것이다.
 
+## 0. 지금 이어서 할 일 (2026-12-23 16:50 기준, 끝나면 이 절을 지울 것)
+브랜치 `feature/taskbar-transparency`에 투명 작업표시줄, 최적화, 창 멈춤 수정이 모두 합쳐져 있다. 테스트 304개 통과. **`main`에는 아직 아무것도 없다.**
+설계는 `docs/superpowers/specs/2026-12-23-taskbar-transparency-design.md`(8절이 최신), DLL은 `native/README.md`.
+
+사용자가 정한 순서:
+1. **브랜치 전체 코드 리뷰** (`main...feature/taskbar-transparency`). 사무실에서 시작했지만 결과를 아직 반영하지 못했다. 결과가 이 문서에 없으면 새로 할 것.
+2. 고칠 것을 고친 뒤 `<Version>`을 1.1.0으로 올리고 시험용 exe를 만든다: `dotnet publish src/WindowFix -c Release -r win-x64 -o publish`
+3. **실제 작업표시줄 시험**: `docs/manual-test-checklist.md` 18~45번. 특히 상황 7가지, 모니터 2대, 탐색기 다시 시작, 관리자 권한, 메이플스토리. WindowFix를 끄고 켜는 것은 사용자에게 부탁한다(관리자 권한으로 돌 수 있음). 지금까지 실제로 확인한 것은 첫 DLL의 투명과 반투명 유리뿐이고, 버전 2 DLL과 상황별 모양은 확인 전이다.
+4. 사용자가 시험 통과를 확인하면 `main`에 병합한다.
+5. `main`을 push하고 릴리스 `v1.1.0`을 올린다. 파일 이름은 `WindowFix.exe` 그대로, pre-release 아님(README의 배포 방법). 노트에 넣을 것: 사용법, Windows 11 22H2 이상, 백신이 의심할 수 있음, "항상 관리자"일 때 창이 멈추던 문제 수정, 파일이 커진 이유(메모리 절약). 4번과 5번은 사용자가 미리 승인했지만 **3번을 사용자가 확인한 뒤에만** 한다.
+
+시험 때 함께 볼 것:
+- 창 멈춤이 사라졌는지: "항상 관리자"로 켠 상태에서 다른 프로그램이 CPU를 많이 쓸 때 모양 버튼과 진하기 막대를 움직여 본다. 시작 기록(`%APPDATA%\WindowFix\startup.log`)에 `priority was low, raised to normal`이 있어야 한다.
+- 메모리와 부팅 직후 시작 시간: 압축을 꺼서 메모리는 크게 줄지만 디스크에서 새로 읽는 첫 시작은 약 0.3초 늦다. 부팅 직후 값은 아직 재지 못했다.
+
+사용자가 정한 것: 카드 이름은 "투명 작업표시줄 켜기", 옵션은 TranslucentTB와 같게(엿보기 버튼, 로그·설정 파일 메뉴, 프로그램별 규칙, 흐림 정도는 뺌), exe 압축은 끔. ReadyToRun은 효과가 0.03초뿐이라 넣지 않음. TranslucentTB는 GPL-3.0이므로 코드와 번역을 가져오지 않는다.
+
+사무실 PC 상태: `publish/WindowFix.exe`는 첫 시험 버전(`3b0d61a`)이고 원래 v1.0.8은 `publish/backup-1.0.8/`에 있다. 그 PC의 탐색기에는 버전 1 DLL이 들어 있을 수 있어서, 거기서 시험하려면 새 exe로 바꾼 뒤 한 번 재부팅해야 한다. 첫 시험 버전을 실행한 적 없는 PC는 재부팅이 필요 없다.
+
 ## 1. 무엇을 만드는 중인가
 듀얼 모니터에서 디스코드·카카오톡처럼 늘 켜 두는 창을 **원하는 자리에 고정**하는 Windows 앱.
 - 배치(프리셋) 저장/적용, 창 고정(움직이면 되돌림), 재부팅 후 복원, 화면 가장자리 고정 탭, 트레이 아이콘.
@@ -15,7 +34,7 @@
 git clone https://github.com/Mino7406/WindowFix.git
 ```
 - .NET 10 SDK 필요: `winget install Microsoft.DotNet.SDK.10` (설치 전 사용자에게 확인). PATH에 없으면 `C:\Program Files\dotnet\dotnet.exe`.
-- 테스트: `dotnet test` (현재 303개 전부 통과. 통합 테스트는 실제 창을 잠깐 띄움)
+- 테스트: `dotnet test` (현재 304개 전부 통과. 통합 테스트는 실제 창을 잠깐 띄움)
 - 실행(개발): `dotnet run --project src/WindowFix`
 - 배포 exe: `dotnet publish src/WindowFix -c Release -r win-x64 -o publish` → `publish/WindowFix.exe` 하나(자체 포함, 약 157MB. 메모리를 96 → 39.5MB로 줄이려고 압축을 끔, 2026-12-23 사용자 결정. 다시 켤 때는 약 0.17초 빠르고, 디스크에서 새로 읽을 때는 약 0.28초 느림)
   - 화면 문구 목록: `docs/ui-text.md` (문구 189개, 파일:줄 링크. 문구를 바꾼 뒤에는 다시 뽑아 줄 것)
