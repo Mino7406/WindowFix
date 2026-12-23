@@ -10,8 +10,11 @@ namespace fake
     // One per monitor, each with its own XAML island. Ends like Shell_TrayWnd and Shell_SecondaryTrayWnd.
     inline constexpr wchar_t kTaskbarClass[] = L"WfFake_SecondaryTrayWnd";
 
+    // A window that is not a taskbar, although a frame with the same shapes is in it.
+    inline constexpr wchar_t kOddClass[] = L"WfFakeOdd";
+
     // To the tray window
-    inline constexpr UINT kAddTaskbar = WM_APP + 100; // wParam: 1 = on a UI thread of its own, 2 = empty for kEmptyMs
+    inline constexpr UINT kAddTaskbar = WM_APP + 100; // wParam: 1 = on a UI thread of its own, 2 = empty for kEmptyMs, 3 = in a kOddClass window
     inline constexpr UINT kEmptyMs = 700;
     inline constexpr UINT kHang = WM_APP + 101;       // wParam: ms the UI thread stops responding
     inline constexpr UINT kChurn = WM_APP + 102;      // wParam: elements to add and remove again
@@ -52,7 +55,7 @@ namespace fake
         kSolid = 1,
         kAcrylic = 2, // argb: TintOpacity as alpha, TintColor as rgb
         kOther = 3,
-        kBlur = 4, // like kAcrylic, but with a TintLuminosityOpacity of 0
+        kBlur = 4, // like kAcrylic, but its TintLuminosityOpacity is set, to the same as TintOpacity
     };
 
     constexpr LRESULT Brush(Kind kind, unsigned argb) { return (static_cast<LRESULT>(kind) << 32) | argb; }

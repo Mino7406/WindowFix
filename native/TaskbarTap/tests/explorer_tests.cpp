@@ -429,6 +429,17 @@ TEST(Blur_SmearsWhatIsBehind)
     ExpectColour(L"stripes-opaque", kGrey);
     CHECK(Spread(Capture(tray)) < 4); // blurred stripes still differ more than this
 
+    // The tint has to lie on top as it does without effects: a dark one darkens, a light one brightens.
+    const auto expectAverage = [](const wchar_t* name, uint32_t tint, uint32_t expected, int tolerance) {
+        Apply(WfTaskbarStyle_Blur, tint);
+        WaitUntil([&] { return Near(Average(Capture(tray)), expected, tolerance); }, 3000);
+        Sleep(300);
+        CHECK(Near(Average(Shoot(name)), expected, tolerance));
+    };
+    expectAverage(L"stripes-blur-half-black", 0x80000000, 0x3F3F3F, 12);
+    expectAverage(L"stripes-blur-half-white", 0x80FFFFFF, 0xBFBFBF, 12);
+    expectAverage(L"stripes-blur-half-red", 0x80FF0000, 0xBF3F3F, 24);
+
     if (blurred > 200)
         printf("       transparency effects are off here: blur is shown as its flat tint\n");
     if (effects)
@@ -626,6 +637,11 @@ int wmain(int argc, wchar_t** argv)
     if (argc == kHostArguments && std::wstring(argv[1]) == L"--host")
         return RunHost(argv + 2);
     effects = argc > 1 && std::wstring(argv[1]) == L"--effects";
+    if (effects) // most people have animations on as well, and our look is held by one
+        SystemParametersInfoW(SPI_SETCLIENTAREAANIMATION, 0, reinterpret_cast<void*>(TRUE), SPIF_UPDATEINIFILE | SPIF_SENDCHANGE);
+    BOOL animations = FALSE;
+    SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, &animations, 0);
+    printf("       transparency effects turned on by the job: %d, Windows animations: %d\n", effects, animations);
 
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     CreateDirectoryW((ExeFolder() + L"screenshots").c_str(), nullptr);

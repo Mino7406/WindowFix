@@ -104,7 +104,8 @@ namespace
         {
             const auto alpha = static_cast<uint32_t>(std::lround(acrylic.TintOpacity() * 255));
             const auto luminosity = acrylic.TintLuminosityOpacity();
-            return fake::Brush(luminosity && luminosity.Value() == 0 ? fake::kBlur : fake::kAcrylic, (alpha << 24) | (Pack(acrylic.TintColor()) & 0xFFFFFF));
+            const bool blur = luminosity && std::lround(luminosity.Value() * 255) == static_cast<long>(alpha);
+            return fake::Brush(blur ? fake::kBlur : fake::kAcrylic, (alpha << 24) | (Pack(acrylic.TintColor()) & 0xFFFFFF));
         }
         return fake::Brush(fake::kOther, 0);
     }
@@ -179,9 +180,9 @@ namespace
         }
     }
 
-    HWND CreateTaskbarWindow()
+    HWND CreateTaskbarWindow(const wchar_t* className = fake::kTaskbarClass)
     {
-        return CreateWindowExW(WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW, fake::kTaskbarClass, L"", WS_POPUP,
+        return CreateWindowExW(WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW, className, L"", WS_POPUP,
             GetSystemMetrics(SM_XVIRTUALSCREEN), GetSystemMetrics(SM_YVIRTUALSCREEN), 320, 8, nullptr, nullptr,
             GetModuleHandleW(nullptr), nullptr);
     }
@@ -269,6 +270,8 @@ namespace
                     KillTimer(empty, timer);
                     FillTaskbar(empty, true);
                 });
+            else if (w == 3)
+                FillTaskbar(CreateTaskbarWindow(fake::kOddClass), true);
             else
                 std::thread([] {
                     init_apartment(apartment_type::single_threaded);
@@ -318,6 +321,7 @@ int WINAPI wWinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ LPWSTR, _In_ int)
     init_apartment(apartment_type::single_threaded);
     Register(fake::kTrayClass, TrayProc);
     Register(fake::kTaskbarClass, TaskbarProc);
+    Register(fake::kOddClass, TaskbarProc);
     trayWindow = CreateWindowExW(WS_EX_TOOLWINDOW, fake::kTrayClass, L"", WS_POPUP, 0, 0, 0, 0, nullptr, nullptr,
         GetModuleHandleW(nullptr), nullptr);
     Sleep(late);

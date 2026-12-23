@@ -181,16 +181,18 @@ namespace helpers
         return nullptr;
     }
 
-    // Another WindowFix process: attaches, applies `argb`, then waits. Ends only when killed.
+    // Another WindowFix process: attaches, applies `argb`, gives `single` (if any) a look of its own, then waits. Ends only
+    // when killed.
+    inline constexpr uint32_t kSingleTint = 0x55AA5500;
     struct Host
     {
         Handle ready = InheritableEvent();
         Handle next = InheritableEvent();
         Child child;
 
-        Host(HWND taskbar, uint32_t argb)
+        Host(HWND taskbar, uint32_t argb, HWND single = nullptr)
             : child(L"\"" + ExePath() + L"\" --host " + Number(taskbar) + L" " + std::to_wstring(argb) + L" " +
-                  Number(ready.value) + L" " + Number(next.value))
+                  Number(ready.value) + L" " + Number(next.value) + L" " + Number(single))
         {
             WaitReady("attach and apply");
         }
@@ -224,7 +226,7 @@ namespace helpers
     };
 
     // Arguments of `--host`, and its body. An unexpected result becomes the exit code.
-    inline constexpr int kHostArguments = 6;
+    inline constexpr int kHostArguments = 7;
     inline int RunHost(wchar_t** args)
     {
         const auto handle = [&](int i) { return reinterpret_cast<HANDLE>(static_cast<uintptr_t>(_wcstoui64(args[i], nullptr, 10))); };
@@ -235,6 +237,10 @@ namespace helpers
             return result;
         if (const HRESULT result = dll.Apply(&look); result != S_OK)
             return result;
+        const WfTaskbarAppearance singleLook = Look(WfTaskbarStyle_Clear, kSingleTint, false);
+        if (handle(4))
+            if (const HRESULT result = dll.ApplyTo(static_cast<HWND>(handle(4)), &singleLook); result != S_OK)
+                return result;
         SetEvent(ready);
         WaitForSingleObject(next, INFINITE);
         if (const HRESULT result = dll.Restore(); result != S_FALSE)

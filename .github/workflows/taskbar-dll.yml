@@ -127,7 +127,7 @@ jobs:
           [void][Native.Spi]::SystemParametersInfoW(0x1042, 0, [ref]$now, 0)
           "       Windows animations: $on before, $now now"
           if ($now -eq $on) { throw 'the setting did not change' }
-          out/integration_tests.exe ${{ matrix.options }} Clear_ TopLine_ Glass_ Restore_ Windows Theme NewTaskbars
+          out/integration_tests.exe ${{ matrix.options }} Clear_ TopLine_ Glass_ Blur_ Normal_ ApplyTo_ EveryLook ChangingTheLook Restore_ Windows Theme NewTaskbars
           exit $LASTEXITCODE
 
   # The real taskbar of this throw-away machine. Windows Server 2025 is build 26100, the same as Windows 11 24H2.
