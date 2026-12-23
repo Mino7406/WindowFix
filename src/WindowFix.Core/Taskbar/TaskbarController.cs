@@ -4,20 +4,23 @@ using WindowFix.Core.Model;
 namespace WindowFix.Core.Taskbar;
 
 /// <summary>
-/// Decides when Explorer gets touched. Callers only leave a job behind; one background worker runs the jobs, so there is
-/// never more than one engine call at a time and the UI thread never waits for Explorer. At most one job is waiting:
-/// a newer call replaces it, and everyone who waited for the replaced job gets the outcome of the one that really ran.
+/// Decides when Explorer gets touched. Callers and the sensor only leave a note behind; one background worker does the
+/// work, so there is never more than one engine call at a time and the UI thread never waits for Explorer. At most one job
+/// is waiting: a newer call replaces it, and everyone who waited for the replaced job gets the outcome of the one that
+/// really ran. Situation changes are not even jobs, only a flag: the worker then compares the latest state with what is
+/// shown, so a burst of events costs one comparison.
 /// </summary>
 /// <remarks>
 /// <see cref="TaskbarResult.Failed"/> makes the app switch the feature off, so problems are only reported when nothing
 /// newer is waiting. A call that <see cref="RestoreAsync"/> or <see cref="Dispose"/> cancelled ends as
 /// <see cref="TaskbarResult.Applied"/> without a <see cref="Completed"/> event.
 /// </remarks>
-public sealed class TaskbarController(ITaskbarEngine engine, IClock clock, Func<TimeSpan, Task> delay, Action<string>? log = null)
-    : ITaskbarController
+public sealed class TaskbarController : ITaskbarController
 {
-    private const int TimedOut = unchecked((int)0x80070102);        // HRESULT_FROM_WIN32(WAIT_TIMEOUT)
+    private const int TimedOut = unchecked((int)0x80070102);           // HRESULT_FROM_WIN32(WAIT_TIMEOUT)
     private const int OtherVersionLoaded = unchecked((int)0x80070666); // HRESULT_FROM_WIN32(ERROR_PRODUCT_VERSION)
+    private const int NoSuchTaskbar = unchecked((int)0x80070490);      // HRESULT_FROM_WIN32(ERROR_NOT_FOUND)
+    private const int BackgroundNotFound = unchecked((int)0x80004005); // E_FAIL, from ApplyTo only: another call looks again
 
     private const int AttachTimeoutMs = 5000;
     private const int MaxAttachAttempts = 3;
@@ -27,14 +30,23 @@ public sealed class TaskbarController(ITaskbarEngine engine, IClock clock, Func<
     private const int MaxRestarts = 3;
     private static readonly TimeSpan RestartWindow = TimeSpan.FromSeconds(60);
 
-    private sealed class Job
+    private sealed class Job(bool restores)
     {
-        /// <summary>null = put the original taskbar back.</summary>
-        public TaskbarAppearance? Look;
-        /// <summary>Not applied yet, so a newer look can still replace <see cref="Look"/>.</summary>
-        public bool TakesNewerLook;
+        /// <summary>true = put the original taskbar back, false = apply what is wanted when the job gets to it.</summary>
+        public bool Restores = restores;
+        /// <summary>Has not looked at what is wanted yet, so it also does the work of newer apply calls.</summary>
+        public bool TakesNewerLooks;
         public readonly TaskCompletionSource<TaskbarResult> Done = new(TaskCreationOptions.RunContinuationsAsynchronously);
     }
+
+    /// <param name="Everywhere">Look of every taskbar not listed in <paramref name="Single"/>, also of ones that show up later.</param>
+    private readonly record struct Target(TaskbarAppearance Everywhere, List<(nint Taskbar, TaskbarAppearance Look)> Single);
+
+    private readonly ITaskbarEngine _engine;
+    private readonly ITaskbarSensor _sensor;
+    private readonly IClock _clock;
+    private readonly Func<TimeSpan, Task> _delay;
+    private readonly Action<string>? _log;
 
     private readonly System.Threading.Lock _gate = new(); // "Lock" alone is the WindowFix.Core.Lock namespace
     // Guarded by _gate.
@@ -43,24 +55,38 @@ public sealed class TaskbarController(ITaskbarEngine engine, IClock clock, Func<
     private TaskCompletionSource? _wake; // ends the wait between attach attempts early
     private bool _running;
     private bool _disposed;
-    private TaskbarAppearance? _wanted;  // null = off: never applied, restored or given up
+    private TaskbarLooks? _wanted;       // null = off: never applied, restored or given up
+    private TaskbarState? _preview;
+    private IReadOnlyList<TaskbarReading> _readings = [];
+    private bool _stale;                 // situation or preview changed: compare with what is shown
     private nint _attachedTo;            // taskbar the DLL is ready in, 0 = attach first
     private nint _knownTaskbar;          // last taskbar seen since the feature went on; another one means Explorer restarted
     private readonly Queue<DateTime> _restarts = [];
     // Worker only.
     private bool _mayBeChanged;
+    private bool _showing;               // the last apply worked, so the two fields below are what the taskbars show
+    private TaskbarAppearance _everywhere;
+    private readonly Dictionary<nint, TaskbarAppearance?> _single = []; // null = skipped, so nobody knows
+    private readonly HashSet<nint> _loggedNotFound = []; // one line per taskbar is enough
 
-    public bool IsSupported => engine.IsSupported;
+    /// <param name="log">Gets one line per problem, from a background thread.</param>
+    public TaskbarController(ITaskbarEngine engine, ITaskbarSensor sensor, IClock clock, Func<TimeSpan, Task> delay, Action<string>? log = null)
+    {
+        _engine = engine;
+        _sensor = sensor;
+        _clock = clock;
+        _delay = delay;
+        _log = log;
+        _sensor.Changed += OnReadings;
+    }
+
+    public bool IsSupported => _engine.IsSupported;
 
     public event Action<TaskbarResult>? Completed;
 
-    // TODO(situations): only the desktop look so far.
-    public Task<TaskbarResult> ApplyAsync(TaskbarLooks looks) => ApplyAsync(TaskbarAppearance.From(looks.Desktop));
-
-    public void Preview(TaskbarState? state) { }
-
-    public Task<TaskbarResult> ApplyAsync(TaskbarAppearance appearance)
+    public Task<TaskbarResult> ApplyAsync(TaskbarLooks looks)
     {
+        var copy = looks.Copy();
         lock (_gate)
         {
             if (_disposed) return Task.FromResult(TaskbarResult.Applied);
@@ -68,14 +94,20 @@ public sealed class TaskbarController(ITaskbarEngine engine, IClock clock, Func<
             {
                 _restarts.Clear(); // switched on (again): earlier restarts no longer count
                 _knownTaskbar = 0;
+                _readings = [];
             }
-            _wanted = appearance;
-            if (_next is null && _current is { TakesNewerLook: true } current)
-            {
-                current.Look = appearance;
-                return current.Done.Task;
-            }
-            return Post(appearance);
+            _wanted = copy;
+            return _next is null && _current is { TakesNewerLooks: true } current ? current.Done.Task : Post(restores: false);
+        }
+    }
+
+    public void Preview(TaskbarState? state)
+    {
+        lock (_gate)
+        {
+            if (_preview == state) return;
+            _preview = state;
+            CompareSoon();
         }
     }
 
@@ -85,7 +117,7 @@ public sealed class TaskbarController(ITaskbarEngine engine, IClock clock, Func<
         {
             if (_disposed) return Task.CompletedTask;
             _wanted = null;
-            return Post(null);
+            return Post(restores: true);
         }
     }
 
@@ -94,13 +126,13 @@ public sealed class TaskbarController(ITaskbarEngine engine, IClock clock, Func<
         lock (_gate)
         {
             _attachedTo = 0;
-            if (!_disposed && _wanted is { } look) Post(look);
+            if (!_disposed && _wanted is not null) Post(restores: false);
         }
     }
 
     /// <summary>
-    /// Stops applying and retrying; a restore that is still waiting runs. Does not restore by itself: the DLL puts the
-    /// original taskbar back when this process ends.
+    /// Stops applying, watching and retrying; a restore that is still waiting runs. Does not restore by itself: the DLL
+    /// puts the original taskbar back when this process ends.
     /// </summary>
     public void Dispose()
     {
@@ -109,52 +141,78 @@ public sealed class TaskbarController(ITaskbarEngine engine, IClock clock, Func<
             if (_disposed) return;
             _disposed = true;
             _wanted = null;
-            if (_next is { Look: not null } waiting)
+            if (_next is { Restores: false } waiting)
             {
                 waiting.Done.TrySetResult(TaskbarResult.Applied);
                 _next = null;
             }
             _wake?.TrySetResult();
         }
+        _sensor.Changed -= OnReadings;
+        _sensor.Dispose();
+    }
+
+    private void OnReadings(IReadOnlyList<TaskbarReading> readings)
+    {
+        lock (_gate)
+        {
+            _readings = readings;
+            CompareSoon();
+        }
     }
 
     /// <summary>Call with _gate held.</summary>
-    private Task<TaskbarResult> Post(TaskbarAppearance? look)
+    private void CompareSoon()
     {
-        _next ??= new Job();
-        _next.Look = look;
+        if (_disposed || _wanted is null) return;
+        _stale = true;
+        StartWorker();
+    }
+
+    /// <summary>Call with _gate held.</summary>
+    private Task<TaskbarResult> Post(bool restores)
+    {
+        _next ??= new Job(restores);
+        _next.Restores = restores;
         _wake?.TrySetResult();
-        if (!_running)
-        {
-            _running = true;
-            _ = Task.Run(RunJobsAsync);
-        }
+        StartWorker();
         return _next.Done.Task;
+    }
+
+    private void StartWorker()
+    {
+        if (_running) return;
+        _running = true;
+        _ = Task.Run(WorkAsync);
     }
 
     /// <summary>Something newer replaced the running job. Call with _gate held.</summary>
     private bool Overtaken => _next is not null || _disposed;
 
-    private async Task RunJobsAsync()
+    private async Task WorkAsync()
     {
         while (true)
         {
-            Job job;
+            Job? job;
             lock (_gate)
             {
-                _current = _next;
+                job = _current = _next;
                 _next = null;
-                if (_current is null)
+                if (job is null && !_stale)
                 {
                     _running = false;
                     return;
                 }
-                job = _current;
-                job.TakesNewerLook = job.Look is not null;
+                if (job is { Restores: false }) job.TakesNewerLooks = true;
             }
 
-            if (job.Look is null)
+            if (job is null)
             {
+                FollowSituation();
+            }
+            else if (job.Restores)
+            {
+                StopWatching();
                 Restore();
                 job.Done.TrySetResult(TaskbarResult.Applied);
             }
@@ -164,6 +222,8 @@ public sealed class TaskbarController(ITaskbarEngine engine, IClock clock, Func<
             }
         }
     }
+
+    // ---------- apply ----------
 
     /// <summary>null = overtaken before anything was applied.</summary>
     private async Task<TaskbarResult?> TryApplyAsync(Job job)
@@ -182,30 +242,37 @@ public sealed class TaskbarController(ITaskbarEngine engine, IClock clock, Func<
         bool overtaken;
         lock (_gate)
         {
-            job.TakesNewerLook = false;
+            job.TakesNewerLooks = false;
             overtaken = Overtaken;
             if (result == TaskbarResult.Failed) _attachedTo = 0;
         }
-        // The switch goes off after a failure, so the taskbar must not stay half changed.
-        if (result == TaskbarResult.Failed && !overtaken) Restore();
+        if (result != TaskbarResult.Applied && !overtaken)
+        {
+            StopWatching();
+            _showing = false; // a preview must not paint over another tool either
+            // The switch goes off after a failure, so the taskbar must not stay half changed.
+            if (result == TaskbarResult.Failed) Restore();
+        }
         return result;
     }
 
     private async Task<TaskbarResult?> ApplyJobAsync(Job job)
     {
-        if (!engine.IsSupported) return TaskbarResult.Unsupported;
+        if (!_engine.IsSupported) return TaskbarResult.Unsupported;
 
         for (int attempt = 1; ; attempt++)
         {
-            if (engine.IsOtherToolRunning()) return TaskbarResult.OtherToolRunning;
+            if (_engine.IsOtherToolRunning()) return TaskbarResult.OtherToolRunning;
 
-            nint taskbar = engine.FindTaskbar();
-            bool restartsTooOften;
+            nint taskbar = _engine.FindTaskbar();
+            bool restartsTooOften, attached;
+            TaskbarWatch needs;
             lock (_gate)
             {
                 if (Overtaken) return null;
                 restartsTooOften = !MayUse(taskbar);
-                if (!restartsTooOften && taskbar != 0 && taskbar == _attachedTo) break;
+                attached = taskbar != 0 && taskbar == _attachedTo;
+                needs = TaskbarStateResolver.Needs(_wanted!);
             }
             if (restartsTooOften)
             {
@@ -213,11 +280,16 @@ public sealed class TaskbarController(ITaskbarEngine engine, IClock clock, Func<
                 return TaskbarResult.Failed;
             }
 
+            // Before attaching, so the first look already fits the situation.
+            if (taskbar != 0) Watch(needs, taskbar);
+            if (attached) break;
+
             int hr = TimedOut; // no taskbar right now: Explorer is restarting, look again later
             if (taskbar != 0)
             {
                 _mayBeChanged = true;
-                hr = engine.Attach(taskbar, Environment.ProcessId, AttachTimeoutMs);
+                _showing = false;
+                hr = _engine.Attach(taskbar, Environment.ProcessId, AttachTimeoutMs);
             }
 
             lock (_gate)
@@ -235,17 +307,27 @@ public sealed class TaskbarController(ITaskbarEngine engine, IClock clock, Func<
             if (!await WaitToRetryAsync().ConfigureAwait(false)) return null;
         }
 
-        TaskbarAppearance look;
+        Target target;
+        TaskbarWatch latestNeeds;
+        nint attachedTo;
         lock (_gate)
         {
             if (Overtaken) return null;
-            job.TakesNewerLook = false;
-            look = job.Look!.Value;
+            job.TakesNewerLooks = false;
+            target = LatestTarget();
+            latestNeeds = TaskbarStateResolver.Needs(_wanted!);
+            attachedTo = _attachedTo;
         }
-        int applied = engine.Apply(look);
-        if (applied >= 0) return TaskbarResult.Applied;
-        Log($"apply 0x{applied:X8}");
-        return TaskbarResult.Failed;
+        Watch(latestNeeds, attachedTo); // the switches may have changed while attaching
+        _showing = false;
+        int applied = Show(target);
+        if (applied < 0)
+        {
+            Log($"apply 0x{applied:X8}");
+            return TaskbarResult.Failed;
+        }
+        _showing = true;
+        return TaskbarResult.Applied;
     }
 
     /// <summary>
@@ -260,7 +342,7 @@ public sealed class TaskbarController(ITaskbarEngine engine, IClock clock, Func<
         _knownTaskbar = taskbar;
         if (first) return true;
 
-        var now = clock.UtcNow;
+        var now = _clock.UtcNow;
         while (_restarts.Count > 0 && now - _restarts.Peek() >= RestartWindow) _restarts.Dequeue();
         _restarts.Enqueue(now);
         return _restarts.Count < MaxRestarts;
@@ -276,7 +358,7 @@ public sealed class TaskbarController(ITaskbarEngine engine, IClock clock, Func<
             _wake = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
             woken = _wake.Task;
         }
-        await Task.WhenAny(delay(AttachRetryDelay), woken).ConfigureAwait(false);
+        await Task.WhenAny(_delay(AttachRetryDelay), woken).ConfigureAwait(false);
         lock (_gate)
         {
             _wake = null;
@@ -317,12 +399,124 @@ public sealed class TaskbarController(ITaskbarEngine engine, IClock clock, Func<
         }
     }
 
+    // ---------- situations ----------
+
+    /// <summary>What the taskbars should look like now. Call with _gate held and _wanted set.</summary>
+    private Target LatestTarget()
+    {
+        _stale = false;
+        var looks = _wanted!;
+        if (_preview is { } edited) return new(TaskbarAppearance.From(looks.For(edited)), []);
+        return new(TaskbarAppearance.From(looks.Desktop),
+            [.. _readings.Select(r => (r.Taskbar, TaskbarAppearance.From(looks.For(TaskbarStateResolver.Resolve(looks, r.Situation)))))]);
+    }
+
+    /// <summary>The situation or the preview changed: touch only the taskbars that look different now.</summary>
+    private void FollowSituation()
+    {
+        Target target;
+        lock (_gate)
+        {
+            _stale = false;
+            if (Overtaken || _wanted is null) return;
+            target = LatestTarget();
+        }
+        if (!_showing) return; // e.g. TranslucentTB is running
+
+        int hr;
+        try
+        {
+            hr = Show(target);
+        }
+        catch (Exception ex)
+        {
+            Log($"follow failed: {ex}");
+            hr = int.MinValue;
+        }
+        if (hr >= 0) return;
+
+        // Most likely Explorer just ended. A complete apply finds out: it waits for a new taskbar, attaches again, and
+        // reports a failure if there is a real one.
+        Log($"follow 0x{hr:X8}, attaching again");
+        _showing = false;
+        lock (_gate)
+        {
+            _attachedTo = 0;
+            if (!Overtaken && _wanted is not null) Post(restores: false);
+        }
+    }
+
+    /// <summary>
+    /// Brings the taskbars from what they show to <paramref name="target"/>. A complete apply (<see cref="_showing"/> is
+    /// false) sets everything again, because another program may have changed the taskbar meanwhile.
+    /// </summary>
+    private int Show(Target target)
+    {
+        if (!_showing || target.Everywhere != _everywhere)
+        {
+            int hr = _engine.Apply(target.Everywhere);
+            if (hr < 0) return hr;
+            _everywhere = target.Everywhere;
+            _single.Clear(); // the DLL forgets single looks too
+        }
+
+        bool again = false;
+        foreach (var (taskbar, look) in target.Single)
+        {
+            if (look == _single.GetValueOrDefault(taskbar, _everywhere)) continue; // never true for null
+            int hr = _engine.ApplyTo(taskbar, look);
+            if (hr is NoSuchTaskbar or BackgroundNotFound)
+            {
+                // Its monitor was just unplugged or plugged in. That must not switch the whole feature off.
+                _single[taskbar] = null;
+                if (hr == NoSuchTaskbar) continue; // the next reading leaves it out
+                again = true;
+                if (_loggedNotFound.Add(taskbar)) Log($"taskbar 0x{taskbar:X}: background not found yet");
+            }
+            else if (hr < 0) return hr;
+            else _single[taskbar] = look;
+        }
+
+        if (again) RepeatNextReading();
+        return 0;
+    }
+
+    private void RepeatNextReading()
+    {
+        try
+        {
+            _sensor.RepeatNextReading();
+        }
+        catch (Exception ex)
+        {
+            Log($"watch failed: {ex}");
+        }
+    }
+
+    /// <summary>Situations are an extra: a problem with watching them must not stop the taskbar from being changed.</summary>
+    private void Watch(TaskbarWatch what, nint taskbar)
+    {
+        try
+        {
+            _sensor.Watch(what, what == TaskbarWatch.None ? 0 : taskbar);
+        }
+        catch (Exception ex)
+        {
+            Log($"watch failed: {ex}");
+        }
+    }
+
+    private void StopWatching() => Watch(TaskbarWatch.None, 0);
+
+    // ---------- restore ----------
+
     private void Restore()
     {
+        _showing = false;
         if (!_mayBeChanged) return;
         try
         {
-            int hr = engine.Restore();
+            int hr = _engine.Restore();
             if (hr >= 0) _mayBeChanged = false;
             else Log($"restore 0x{hr:X8}");
         }
@@ -335,6 +529,6 @@ public sealed class TaskbarController(ITaskbarEngine engine, IClock clock, Func<
     /// <summary>Only problems are logged. Never call with _gate held: the log is a file.</summary>
     private void Log(string message)
     {
-        try { log?.Invoke(message); } catch (Exception) { /* diagnostics must not stop the worker */ }
+        try { _log?.Invoke(message); } catch (Exception) { /* diagnostics must not stop the worker */ }
     }
 }
