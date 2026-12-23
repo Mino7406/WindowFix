@@ -1,0 +1,192 @@
+name: taskbar-dll
+
+# Builds and tests WindowFixTaskbar.dll. The DLL that ships is downloaded from a green run and committed with BUILD.txt.
+on:
+  push:
+    branches: ['**taskbar**']
+    paths: ['native/**', '.github/workflows/taskbar-dll.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: taskbar-dll-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: pwsh
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Configure
+        run: cmake -S native/TaskbarTap -B build -A x64
+      - name: Build
+        run: cmake --build build --config Release --parallel
+      - uses: actions/upload-artifact@v7
+        with:
+          name: build-output
+          path: |
+            build/out/*.dll
+            build/out/*.exe
+          if-no-files-found: error
+          retention-days: 7
+      - uses: actions/upload-artifact@v7
+        with:
+          name: symbols
+          path: build/out/WindowFixTaskbar.pdb
+          if-no-files-found: error
+
+  # The jobs below only need the build output, so they run side by side.
+  exports:
+    needs: build
+    runs-on: windows-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: build-output
+          path: out
+      - name: Check exports, imports and architecture
+        run: |
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $dumpbin = & $vswhere -latest -products * -find 'VC\Tools\MSVC\**\bin\Hostx64\x64\dumpbin.exe' | Select-Object -Last 1
+          $exports = & $dumpbin /nologo /exports out/WindowFixTaskbar.dll
+          $exports
+          foreach ($name in 'WfTaskbar_GetVersion', 'WfTaskbar_Attach', 'WfTaskbar_Apply', 'WfTaskbar_Restore') {
+            if (-not ($exports -cmatch "\s$name(\s|$)")) { throw "missing export: $name" }
+          }
+          # WindowFix loads the DLL with LOAD_LIBRARY_SEARCH_SYSTEM32, so nothing outside System32 may be needed. The C++
+          # runtime is refused even though it exists here: a user's System32 may not have it.
+          $dependents = & $dumpbin /nologo /dependents out/WindowFixTaskbar.dll
+          $dependents
+          $names = $dependents | ForEach-Object { if ($_ -match '^\s+(\S+\.dll)$') { $Matches[1] } }
+          if (-not $names) { throw 'could not read the imports' }
+          foreach ($name in $names) {
+            if ($name -match '^(vcruntime|msvcp|ucrtbase|api-ms-win-crt)') { throw "the C++ runtime must be linked statically: $name" }
+            if ($name -notlike 'api-ms-win-*' -and -not (Test-Path "$env:SystemRoot/System32/$name")) { throw "not a System32 DLL: $name" }
+          }
+          (@('### dumpbin', '```') + $exports + $dependents + '```') >> $env:GITHUB_STEP_SUMMARY
+          $exports + $dependents | Set-Content dumpbin.txt
+          if (-not ((& $dumpbin /nologo /headers out/WindowFixTaskbar.dll) -match '8664 machine')) { throw 'not an x64 DLL' }
+      - uses: actions/upload-artifact@v7
+        with:
+          name: dumpbin
+          path: dumpbin.txt
+
+  unit:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2022, windows-2025]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 5
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: build-output
+          path: out
+      - run: out/unit_tests.exe
+
+  integration:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2022, windows-2025]
+        # --medium-target: elevated WindowFix, normal Explorer. Otherwise both run at the same level.
+        options: ['', '--medium-target']
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: build-output
+          path: out
+      - run: out/integration_tests.exe ${{ matrix.options }}
+      # Our look is held by a XAML animation, so it must also appear when animations are turned off in Windows (and on,
+      # whichever the runner starts with).
+      - name: Same with the Windows animation setting flipped
+        run: |
+          Add-Type -Namespace Native -Name Spi -MemberDefinition @'
+          [DllImport("user32.dll", SetLastError = true)] public static extern bool SystemParametersInfoW(uint action, uint w, ref int value, uint flags);
+          [DllImport("user32.dll", SetLastError = true)] public static extern bool SystemParametersInfoW(uint action, uint w, IntPtr value, uint flags);
+          '@
+          $on = 0
+          if (-not [Native.Spi]::SystemParametersInfoW(0x1042, 0, [ref]$on, 0)) { throw 'cannot read the setting' }
+          if (-not [Native.Spi]::SystemParametersInfoW(0x1043, 0, [IntPtr](1 - $on), 3)) { throw 'cannot change the setting' }
+          $now = 0
+          [void][Native.Spi]::SystemParametersInfoW(0x1042, 0, [ref]$now, 0)
+          "       Windows animations: $on before, $now now"
+          if ($now -eq $on) { throw 'the setting did not change' }
+          out/integration_tests.exe ${{ matrix.options }} Clear_ TopLine_ Glass_ Restore_ Windows Theme NewTaskbars
+          exit $LASTEXITCODE
+
+  # The real taskbar of this throw-away machine. Windows Server 2025 is build 26100, the same as Windows 11 24H2.
+  # When it has no XAML taskbar the job is marked as failed ("NOT TESTED") without holding up the package. A real
+  # failure does stop the package.
+  explorer:
+    needs: build
+    runs-on: windows-2025
+    timeout-minutes: 10
+    continue-on-error: true
+    outputs:
+      result: ${{ steps.test.outputs.result }}
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: build-output
+          path: out
+      - id: test
+        name: Real Explorer
+        run: |
+          out/explorer_tests.exe | Tee-Object -Variable log
+          $code = $LASTEXITCODE
+          $result = switch ($code) { 0 { 'passed' } 2 { 'not-tested' } default { 'failed' } }
+          "result=$result" >> $env:GITHUB_OUTPUT
+          $title = switch ($result) { 'passed' { 'Real Explorer: passed' } 'not-tested' { 'Real Explorer: NOT TESTED' } default { 'Real Explorer: FAILED' } }
+          (@("### $title (build $([Environment]::OSVersion.Version.Build))", '```') + $log + '```') >> $env:GITHUB_STEP_SUMMARY
+          if ($result -ne 'passed') { "::warning title=$title::see the job log and the explorer-screenshots artifact" }
+          exit $code
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: explorer-screenshots
+          path: out/screenshots/*.png
+          if-no-files-found: warn
+
+  package:
+    needs: [exports, unit, integration, explorer]
+    runs-on: windows-latest
+    timeout-minutes: 5
+    steps:
+      - name: Real Explorer must not have failed
+        run: |
+          $result = '${{ needs.explorer.outputs.result }}'
+          if ($result -notin 'passed', 'not-tested') { throw "the test in the real Explorer did not pass: '$result'" }
+          "Real Explorer: $result" | Tee-Object -Append $env:GITHUB_STEP_SUMMARY
+      - uses: actions/download-artifact@v8
+        with:
+          name: build-output
+          path: out
+      - name: Hash
+        run: |
+          New-Item -ItemType Directory package | Out-Null
+          Copy-Item out/WindowFixTaskbar.dll package/
+          $hash = (Get-FileHash package/WindowFixTaskbar.dll -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$hash  WindowFixTaskbar.dll" | Set-Content package/WindowFixTaskbar.dll.sha256
+          "SHA-256: ``$hash``" | Add-Content $env:GITHUB_STEP_SUMMARY
+          $hash
+      - uses: actions/upload-artifact@v7
+        with:
+          name: WindowFixTaskbar
+          path: package/*
+          if-no-files-found: error

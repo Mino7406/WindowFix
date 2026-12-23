@@ -1,0 +1,5 @@
+WindowFixTaskbar.dll
+
+Source commit: 5f2999d8658eaf360e0d41d5cb87ce5956b57c86
+Actions run:   https://github.com/Mino7406/WindowFix/actions/runs/51264368538
+SHA-256:       547f66698bc14fb3cdc92a748433d519d5c15531050a4f7d63798e8dfa5c6955
