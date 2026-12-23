@@ -5,12 +5,18 @@
 #include "helpers.h"
 
 #include <objidl.h>
-#include <gdiplus.h>
 #include <psapi.h>
 
-#include <cmath>
+#include <algorithm>
 #include <cstdlib>
-#include <optional>
+#include <utility>
+
+namespace Gdiplus // its headers expect the min and max macros
+{
+    using std::max;
+    using std::min;
+}
+#include <gdiplus.h>
 
 using namespace helpers;
 
