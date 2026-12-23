@@ -6,6 +6,7 @@ using WindowFix.Core.Model;
 using WindowFix.Core.Platform;
 using WindowFix.Core.Startup;
 using WindowFix.Core.Storage;
+using WindowFix.Core.Taskbar;
 
 namespace WindowFix;
 
@@ -32,11 +33,13 @@ public sealed class AppHost : IDisposable
         Applier = new PresetApplier(Ws);
         _lockService = new WinEventLockService(Ws);
         Lock.StateChanged += OnLockStateChanged;
+        Taskbar = new TaskbarFeature(TaskbarControllers.CreateDefault(m => App.Trace("taskbar: " + m)), () => Config.Settings, SaveConfig, ExitIfIdle);
     }
 
     public IWindowSystem Ws { get; }
     public PresetApplier Applier { get; }
     public LockController Lock { get; } = new();
+    public TaskbarFeature Taskbar { get; }
     public AppConfig Config { get; private set; } = new();
 
     /// <summary>Raised after the config was saved.</summary>
@@ -116,6 +119,19 @@ public sealed class AppHost : IDisposable
         ConfigChanged += UpdateOverlays;
         UpdateOverlays();
         StartUpdateChecks(boot);
+        StartTaskbar();
+    }
+
+    private void StartTaskbar()
+    {
+        try
+        {
+            Taskbar.Start();
+        }
+        catch (Exception ex)
+        {
+            App.LogError(ex); // only the look of the taskbar: the boot restore and the lock must go on
+        }
     }
 
     private async Task RunStartupAsync()
@@ -231,13 +247,14 @@ public sealed class AppHost : IDisposable
     private void SyncRunKey()
     {
         var s = Config.Settings;
-        var state = (s.AlwaysAdmin, s.LockEnabled || s.StartupPresetId is not null);
+        var state = (s.AlwaysAdmin, s.LockEnabled || s.StartupPresetId is not null || s.TaskbarEnabled);
         if (_syncedStartup == state) return;
         var snapshot = new AppSettings
         {
             AlwaysAdmin = s.AlwaysAdmin,
             LockEnabled = s.LockEnabled,
             StartupPresetId = s.StartupPresetId,
+            TaskbarEnabled = s.TaskbarEnabled,
         };
         bool elevated = Ws.SelfElevated;
         var exe = Environment.ProcessPath!;
@@ -479,6 +496,7 @@ public sealed class AppHost : IDisposable
     public bool RestartElevated()
     {
         _lockService.Stop();
+        Taskbar.Stop(TaskbarRestoreWait); // before the elevated one starts, or it could undo what that one applies
         _instance?.Dispose();
         _instance = null;
         if (StartElevated(startup: false))
@@ -488,14 +506,18 @@ public sealed class AppHost : IDisposable
         }
         _instance = SingleInstance.TryAcquire(() => _app.Dispatcher.BeginInvoke(ShowMainWindow), TimeSpan.FromSeconds(2));
         if (Lock.State == LockState.Active) OnLockStateChanged(LockState.Active);
+        StartTaskbar();
         return false;
     }
+
+    private static readonly TimeSpan TaskbarRestoreWait = TimeSpan.FromSeconds(2);
 
     public void Shutdown()
     {
         // let a pending startup-registration change finish, or the app could silently stop (or keep) starting with Windows
         try { _syncChain.Wait(TimeSpan.FromSeconds(15)); } catch (AggregateException) { }
         _lockService.Stop();
+        Taskbar.Stop(TaskbarRestoreWait);
         _app.Shutdown();
     }
 
@@ -504,6 +526,7 @@ public sealed class AppHost : IDisposable
         _tray?.Dispose();
         _tray = null;
         _lockService.Dispose();
+        Taskbar.Dispose();
         _instance?.Dispose();
         _instance = null;
     }

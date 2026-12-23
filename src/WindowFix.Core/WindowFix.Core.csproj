@@ -13,4 +13,9 @@
     <InternalsVisibleTo Include="WindowFix" />
   </ItemGroup>
 
+  <!-- Built by GitHub Actions from native/TaskbarTap. Without it the app still builds; the transparent taskbar just fails. -->
+  <ItemGroup Condition="Exists('Taskbar\Native\WindowFixTaskbar.dll')">
+    <EmbeddedResource Include="Taskbar\Native\WindowFixTaskbar.dll" LogicalName="WindowFixTaskbar.dll" />
+  </ItemGroup>
+
 </Project>

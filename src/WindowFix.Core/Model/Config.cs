@@ -62,7 +62,61 @@ public static class ThemeResolver
 }
 
 [System.Text.Json.Serialization.JsonConverter(typeof(System.Text.Json.Serialization.JsonStringEnumConverter<TaskbarStyle>))]
-public enum TaskbarStyle { Clear, Glass }
+public enum TaskbarStyle
+{
+    /// <summary>Windows' own background.</summary>
+    Normal,
+    Opaque, Clear, Blur, Acrylic,
+}
+
+/// <summary>Situations with their own taskbar look. <see cref="Desktop"/> is the base when none of the others applies.</summary>
+public enum TaskbarState { Desktop, VisibleWindow, MaximizedWindow, StartOpened, SearchOpened, TaskViewOpened, BatterySaver }
+
+public sealed record TaskbarLook
+{
+    /// <summary>Whether this situation changes the taskbar. Ignored for the desktop.</summary>
+    public bool Enabled { get; set; }
+    public TaskbarStyle Style { get; set; } = TaskbarStyle.Clear;
+    /// <summary>0xAARRGGBB. Unused by <see cref="TaskbarStyle.Normal"/>; <see cref="TaskbarStyle.Opaque"/> ignores the alpha.</summary>
+    public uint Argb { get; set; }
+    /// <summary>The thin line Windows draws along the top edge.</summary>
+    public bool ShowTopLine { get; set; }
+}
+
+/// <summary>Defaults follow TranslucentTB on Windows 11: see-through, and Windows' own look in task view.</summary>
+public sealed record TaskbarLooks
+{
+    public TaskbarLook Desktop { get; set; } = new();
+    public TaskbarLook VisibleWindow { get; set; } = new();
+    public TaskbarLook MaximizedWindow { get; set; } = new() { Style = TaskbarStyle.Acrylic, ShowTopLine = true };
+    public TaskbarLook StartOpened { get; set; } = new() { Style = TaskbarStyle.Normal, ShowTopLine = true };
+    public TaskbarLook SearchOpened { get; set; } = new() { Style = TaskbarStyle.Normal, ShowTopLine = true };
+    public TaskbarLook TaskViewOpened { get; set; } = new() { Enabled = true, Style = TaskbarStyle.Normal, ShowTopLine = true };
+    public TaskbarLook BatterySaver { get; set; } = new() { Style = TaskbarStyle.Opaque };
+
+    public TaskbarLook For(TaskbarState state) => state switch
+    {
+        TaskbarState.VisibleWindow => VisibleWindow,
+        TaskbarState.MaximizedWindow => MaximizedWindow,
+        TaskbarState.StartOpened => StartOpened,
+        TaskbarState.SearchOpened => SearchOpened,
+        TaskbarState.TaskViewOpened => TaskViewOpened,
+        TaskbarState.BatterySaver => BatterySaver,
+        _ => Desktop,
+    };
+
+    /// <summary>Independent copy, so a background worker never sees the settings change under it.</summary>
+    public TaskbarLooks Copy() => new()
+    {
+        Desktop = Desktop with { },
+        VisibleWindow = VisibleWindow with { },
+        MaximizedWindow = MaximizedWindow with { },
+        StartOpened = StartOpened with { },
+        SearchOpened = SearchOpened with { },
+        TaskViewOpened = TaskViewOpened with { },
+        BatterySaver = BatterySaver with { },
+    };
+}
 
 public sealed class AppSettings
 {
@@ -87,13 +141,9 @@ public sealed class AppSettings
     public int? LockButtonX { get; set; }
     public int? LockButtonY { get; set; }
 
-    /// <summary>"작업표시줄 투명하게". Keeps WindowFix running in the background, like the lock does.</summary>
+    /// <summary>"투명 작업표시줄 켜기". Keeps WindowFix running in the background, like the lock does.</summary>
     public bool TaskbarEnabled { get; set; }
-    public TaskbarStyle TaskbarStyle { get; set; } = TaskbarStyle.Clear;
-    /// <summary>"진하기" 0 (fully see-through) to 100 (solid).</summary>
-    public int TaskbarStrength { get; set; }
-    /// <summary>Hide the thin line Windows draws along the top edge of the taskbar.</summary>
-    public bool TaskbarHideTopLine { get; set; } = true;
+    public TaskbarLooks TaskbarLooks { get; set; } = new();
 }
 
 public sealed class AppConfig

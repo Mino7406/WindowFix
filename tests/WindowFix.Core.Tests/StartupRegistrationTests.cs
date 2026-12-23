@@ -97,6 +97,28 @@ public sealed class StartupRegistrationTests
     }
 
     [Fact]
+    public void Registration_TransparentTaskbarOnly_WritesAndRemoves()
+    {
+        var key = new FakeRunKey();
+
+        StartupRegistration.Sync(new AppSettings { TaskbarEnabled = true }, Exe, key);
+        Assert.Equal("\"C:\\Tools\\WindowFix.exe\" --startup", key.Value);
+
+        StartupRegistration.Sync(new AppSettings(), Exe, key);
+        Assert.Null(key.Value);
+    }
+
+    [Fact]
+    public void AlwaysAdmin_TransparentTaskbarOnly_CreatesLogonTask()
+    {
+        var tasks = new FakeTasks();
+
+        StartupRegistration.Sync(new AppSettings { AlwaysAdmin = true, TaskbarEnabled = true }, Exe, new FakeRunKey(), tasks, selfElevated: true);
+
+        Assert.True(tasks.Exists(StartupRegistration.StartupTask));
+    }
+
+    [Fact]
     public void Registration_BothOff_Deletes()
     {
         var key = new FakeRunKey { Value = "old" };

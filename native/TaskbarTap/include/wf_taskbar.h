@@ -16,6 +16,8 @@ typedef enum WfTaskbarStyle
 {
     WfTaskbarStyle_Clear = 0, // plain colour using the alpha of tintArgb
     WfTaskbarStyle_Glass = 1, // acrylic tinted with tintArgb; Windows shows tintArgb flat when transparency effects are off
+    WfTaskbarStyle_Blur = 2,  // what is behind the taskbar, blurred, under tintArgb
+    WfTaskbarStyle_Normal = 3 // Windows' own background (tintArgb unused); hideTopLine still counts
 } WfTaskbarStyle;
 
 typedef struct WfTaskbarAppearance
@@ -38,7 +40,13 @@ HRESULT __stdcall WfTaskbar_GetVersion(uint32_t* version);
 HRESULT __stdcall WfTaskbar_Attach(HWND taskbar, DWORD hostPid, DWORD timeoutMs);
 
 // Applies to every taskbar on every monitor, and to taskbars that show up later. Returns without waiting for a repaint.
+//   S_FALSE   ignored: another process attached after this one (same for WfTaskbar_Restore)
 HRESULT __stdcall WfTaskbar_Apply(const WfTaskbarAppearance* appearance);
+
+// Same for a single taskbar window (Shell_TrayWnd or Shell_SecondaryTrayWnd). Its look stays until the next ApplyTo for it
+// or the next WfTaskbar_Apply, which sets every taskbar again. Taskbars that show up later get the WfTaskbar_Apply look.
+//   HRESULT_FROM_WIN32(ERROR_NOT_FOUND)   0x80070490: no such taskbar (any more)
+HRESULT __stdcall WfTaskbar_ApplyTo(HWND taskbar, const WfTaskbarAppearance* appearance);
 
 // Puts the original background and top line back on every taskbar. The DLL stays loaded but idle.
 HRESULT __stdcall WfTaskbar_Restore(void);

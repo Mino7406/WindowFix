@@ -184,10 +184,25 @@ public sealed class ConfigStoreTests : IDisposable
         Assert.Equal(ThemeMode.System, c.Settings.Theme);
         Assert.False(c.Settings.AlwaysAdmin);
         Assert.False(c.Settings.TaskbarEnabled); // new features stay off for existing users
-        Assert.Equal(TaskbarStyle.Clear, c.Settings.TaskbarStyle);
-        Assert.Equal(0, c.Settings.TaskbarStrength);
-        Assert.True(c.Settings.TaskbarHideTopLine);
+        Assert.Equal(new TaskbarLooks(), c.Settings.TaskbarLooks);
         Assert.False(File.Exists(ConfigPath + ".bak")); // not treated as corrupt
+    }
+
+    [Fact]
+    public void TaskbarLooks_SurviveSaving_AndKeysOfAnEarlierTestBuildAreIgnored()
+    {
+        Directory.CreateDirectory(_dir);
+        File.WriteAllText(ConfigPath, """
+        { "Presets": [], "Settings": { "TaskbarEnabled": false, "TaskbarStyle": "Glass", "TaskbarStrength": 40, "TaskbarHideTopLine": true } }
+        """);
+        var store = new ConfigStore(ConfigPath);
+        var c = store.Load();
+        Assert.False(File.Exists(ConfigPath + ".bak")); // not treated as corrupt
+        Assert.Equal(new TaskbarLooks(), c.Settings.TaskbarLooks);
+
+        c.Settings.TaskbarLooks.MaximizedWindow = new TaskbarLook { Enabled = true, Style = TaskbarStyle.Blur, Argb = 0x80102030 };
+        store.Save(c);
+        Assert.Equal(c.Settings.TaskbarLooks, store.Load().Settings.TaskbarLooks);
     }
 
     [Fact]
