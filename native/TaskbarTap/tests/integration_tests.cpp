@@ -19,6 +19,7 @@ namespace
     bool mediumTarget = false;
 
     constexpr uint32_t kTint = 0x40102030;
+    constexpr uint32_t kToolFill = 0xFF00CC00;
     constexpr LRESULT kOriginalLight = fake::Brush(fake::kSolid, fake::kLightFill);
     constexpr LRESULT kOriginalDark = fake::Brush(fake::kSolid, fake::kDarkFill);
     constexpr LRESULT kOriginalTopLine = fake::Brush(fake::kSolid, fake::kTopLineFill);
@@ -83,6 +84,14 @@ namespace
         LRESULT Decoy() const { return Ask(fake::kQueryBrush, fake::kDecoy); }
         void SetFill(uint32_t argb) const { PostMessageW(window, fake::kSetFill, 0, argb); }
         void SetTheme(bool light) const { PostMessageW(window, fake::kSetTheme, light ? 1 : 0, 0); }
+        void StartTool(uint32_t argb) const { Do(fake::kToolStart, 0, argb); }
+        void StopTool(bool insists = false) const { Do(fake::kToolStop, insists ? 1 : 0, 0); }
+        // Returns once the change has been made.
+        void Do(UINT message, WPARAM w, LPARAM l) const
+        {
+            PostMessageW(window, message, w, l);
+            Ask(fake::kIsLoaded);
+        }
         void Remove(bool endThread = false) const { PostMessageW(window, fake::kRemove, endThread ? 1 : 0, 0); }
 
         void ExpectFill(LRESULT expected) const
@@ -797,6 +806,113 @@ TEST(AttachRightAfterExplorerDied_StartsFresh)
     }
     FakeExplorer explorer;
     CHECK_EQ(S_OK, explorer.Attach(5000));
+}
+
+// A tool that starts while our look shows takes it for the original one, and puts it there when it ends.
+TEST(AnotherToolEndingAfterRestore_DoesNotLeaveOurLookBehind)
+{
+    FakeExplorer explorer;
+    const FakeTaskbar taskbar = explorer.First();
+    CHECK_EQ(S_OK, explorer.Attach());
+    Apply(WfTaskbarStyle_Clear, kTint, true);
+    taskbar.ExpectFill(fake::Brush(fake::kSolid, kTint));
+    taskbar.ExpectTopLine(fake::Brush(fake::kSolid, 0));
+    taskbar.StartTool(kToolFill);
+    CHECK_EQ(S_OK, Dll::Get().Restore()); // what WindowFix does when it sees the other tool
+    taskbar.ExpectFill(fake::Brush(fake::kSolid, kToolFill));
+    taskbar.ExpectTopLine(fake::Brush(fake::kSolid, kToolFill));
+    taskbar.StopTool();
+    taskbar.ExpectFill(kOriginalLight);
+    taskbar.ExpectTopLine(kOriginalTopLine);
+    // And again, now that the original had to be put back.
+    Apply(WfTaskbarStyle_Glass, kTint, true);
+    taskbar.ExpectFill(fake::Brush(fake::kAcrylic, kTint));
+    taskbar.StartTool(kToolFill);
+    CHECK_EQ(S_OK, Dll::Get().Restore());
+    taskbar.ExpectFill(fake::Brush(fake::kSolid, kToolFill));
+    taskbar.StopTool();
+    taskbar.ExpectFill(kOriginalLight);
+    taskbar.ExpectTopLine(kOriginalTopLine);
+}
+
+TEST(AnotherToolEndingBeforeRestore_DoesNotLeaveOurLookBehind)
+{
+    // The look may stay the same, change its colour or change its kind while the other tool runs.
+    constexpr uint32_t kStyles[] = {WfTaskbarStyle_Clear, WfTaskbarStyle_Clear, WfTaskbarStyle_Glass};
+    constexpr uint32_t kTints[] = {kTint, 0x30000000, kTint};
+    constexpr fake::Kind kKinds[] = {fake::kSolid, fake::kSolid, fake::kAcrylic};
+    for (int i = 0; i < 3; ++i)
+    {
+        FakeExplorer explorer;
+        const FakeTaskbar taskbar = explorer.First();
+        CHECK_EQ(S_OK, explorer.Attach());
+        Apply(WfTaskbarStyle_Clear, kTint, true);
+        taskbar.ExpectFill(fake::Brush(fake::kSolid, kTint));
+        taskbar.ExpectTopLine(fake::Brush(fake::kSolid, 0));
+        taskbar.StartTool(kToolFill);
+        Apply(kStyles[i], kTints[i], true);
+        taskbar.ExpectFill(fake::Brush(kKinds[i], kTints[i]));
+        taskbar.StopTool();
+        Sleep(200);
+        taskbar.ExpectFill(fake::Brush(kKinds[i], kTints[i])); // still switched on
+        taskbar.ExpectTopLine(fake::Brush(fake::kSolid, 0));
+        CHECK_EQ(S_OK, Dll::Get().Restore());
+        taskbar.ExpectFill(kOriginalLight);
+        taskbar.ExpectTopLine(kOriginalTopLine);
+    }
+}
+
+// The colours may have changed under our look before the other tool came.
+TEST(AnotherToolEnding_BringsBackTheNewestOriginal)
+{
+    for (const bool theme : {false, true})
+    {
+        FakeExplorer explorer;
+        const FakeTaskbar taskbar = explorer.First();
+        CHECK_EQ(S_OK, explorer.Attach());
+        Apply(WfTaskbarStyle_Clear, kTint, false);
+        taskbar.ExpectFill(fake::Brush(fake::kSolid, kTint));
+        if (theme)
+            taskbar.Do(fake::kSetTheme, 0, 0);
+        else
+            taskbar.Do(fake::kSetFill, 0, 0xFF0000AA);
+        Sleep(200);
+        taskbar.ExpectFill(fake::Brush(fake::kSolid, kTint));
+
+        // The DLL of the tool people use, by its name.
+        const std::wstring folder = ExeFolder() + L"other tool\\";
+        CreateDirectoryW(folder.c_str(), nullptr);
+        CHECK(CopyFileW((ExeFolder() + L"other_tap.dll").c_str(), (folder + L"ExplorerTAP.dll").c_str(), FALSE) ||
+              GetLastError() == ERROR_SHARING_VIOLATION);
+        CHECK_EQ(S_OK, ConnectToXaml(explorer.process.pid, folder + L"ExplorerTAP.dll", fake::kOtherTapClsid));
+        CHECK(WaitUntil([&] { return GetPropW(explorer.tray, fake::kOtherTapReady) != nullptr; }));
+        taskbar.StartTool(kToolFill);
+        Sleep(200);
+        CHECK_EQ(S_OK, Dll::Get().Restore());
+        taskbar.ExpectFill(fake::Brush(fake::kSolid, kToolFill));
+        taskbar.StopTool();
+        printf("       %s\n", theme ? "new theme" : "new colour");
+        taskbar.ExpectFill(theme ? kOriginalDark : fake::Brush(fake::kSolid, 0xFF0000AA));
+    }
+}
+
+TEST(AnotherToolInsistingOnOurOldLook_IsNotFoughtForEver)
+{
+    FakeExplorer explorer;
+    const FakeTaskbar taskbar = explorer.First();
+    CHECK_EQ(S_OK, explorer.Attach());
+    Apply(WfTaskbarStyle_Clear, kTint, false);
+    taskbar.ExpectFill(fake::Brush(fake::kSolid, kTint));
+    taskbar.StartTool(kToolFill);
+    CHECK_EQ(S_OK, Dll::Get().Restore());
+    taskbar.ExpectFill(fake::Brush(fake::kSolid, kToolFill));
+    taskbar.StopTool(true);
+    CHECK(WaitUntil([&] { return taskbar.Ask(fake::kGuardCount) > 0; }));
+    Sleep(1500);
+    const LRESULT count = taskbar.Ask(fake::kGuardCount);
+    Sleep(2500);
+    printf("       repaired %lld times before giving in\n", static_cast<long long>(count));
+    CHECK_EQ(count, taskbar.Ask(fake::kGuardCount));
 }
 
 // Two tools that both insist on their own fill must not repaint Explorer for ever.

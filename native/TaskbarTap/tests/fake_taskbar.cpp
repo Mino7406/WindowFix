@@ -71,6 +71,7 @@ namespace
         XamlRectangle shapes[3]{nullptr, nullptr, nullptr};
         Grid churn{nullptr};
         LRESULT guarded = 0;
+        Brush foundByTool[2]{nullptr, nullptr};
         Brush original{nullptr}; // set while the Fill is watched
         LRESULT changes = 0;
         LRESULT originalsShown = 0;
@@ -110,6 +111,20 @@ namespace
         return fake::Brush(fake::kOther, 0);
     }
 
+    // From now on the Fill is put back whenever it changes.
+    void Guard(Taskbar* taskbar, Brush const& brush)
+    {
+        taskbar->shapes[0].RegisterPropertyChangedCallback(winrt::Windows::UI::Xaml::Shapes::Shape::FillProperty(),
+            [taskbar, brush](DependencyObject const& sender, DependencyProperty const&) {
+                const auto shape = sender.as<winrt::Windows::UI::Xaml::Shapes::Shape>();
+                if (shape.Fill() == brush)
+                    return;
+                ++taskbar->guarded;
+                shape.Fill(brush);
+            });
+        taskbar->shapes[0].Fill(brush);
+    }
+
     LRESULT CALLBACK TaskbarProc(HWND window, UINT message, WPARAM w, LPARAM l)
     {
         auto* taskbar = reinterpret_cast<Taskbar*>(GetWindowLongPtrW(window, GWLP_USERDATA));
@@ -127,21 +142,23 @@ namespace
             taskbar->shapes[0].Fill(Solid(static_cast<uint32_t>(l)));
             return 0;
         case fake::kGuardFill:
-        {
-            const Brush brush = Solid(static_cast<uint32_t>(l));
-            taskbar->shapes[0].RegisterPropertyChangedCallback(winrt::Windows::UI::Xaml::Shapes::Shape::FillProperty(),
-                [taskbar, brush](DependencyObject const& sender, DependencyProperty const&) {
-                    const auto shape = sender.as<winrt::Windows::UI::Xaml::Shapes::Shape>();
-                    if (shape.Fill() == brush)
-                        return;
-                    ++taskbar->guarded;
-                    shape.Fill(brush);
-                });
-            taskbar->shapes[0].Fill(brush);
+            Guard(taskbar, Solid(static_cast<uint32_t>(l)));
             return 0;
-        }
         case fake::kGuardCount:
             return taskbar->guarded;
+        case fake::kToolStart:
+            for (const auto part : {fake::kFill, fake::kTopLine})
+            {
+                taskbar->foundByTool[part] = taskbar->shapes[part].Fill();
+                taskbar->shapes[part].Fill(Solid(static_cast<uint32_t>(l)));
+            }
+            return 0;
+        case fake::kToolStop:
+            for (const auto part : {fake::kFill, fake::kTopLine})
+                taskbar->shapes[part].Fill(taskbar->foundByTool[part]);
+            if (w)
+                Guard(taskbar, taskbar->foundByTool[fake::kFill]);
+            return 0;
         case fake::kWatchFill:
             if (!taskbar->original)
             {

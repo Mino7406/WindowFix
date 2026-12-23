@@ -38,6 +38,10 @@ namespace fake
     inline constexpr UINT kFillChanges = WM_APP + 119;    // -> since kWatchFill
     inline constexpr UINT kOriginalsShown = WM_APP + 120; // -> since kWatchFill
 
+    // Another tool with looks of its own. It takes the Fills it finds for the original ones and puts them back when it ends.
+    inline constexpr UINT kToolStart = WM_APP + 121; // lParam: argb of its look
+    inline constexpr UINT kToolStop = WM_APP + 122;  // wParam: 1 = from then on it insists on what it put back (kGuardCount)
+
     // other_tap.dll: another program's DLL that connected to XAML before ours.
     inline constexpr CLSID kOtherTapClsid = {0x9f3d2a61, 0x47c5, 0x4d0e, {0x8b, 0x1a, 0x60, 0x2e, 0xd4, 0x7b, 0x95, 0x3c}};
     inline constexpr wchar_t kOtherTapReady[] = L"WfOtherTapReady"; // property of the tray window
