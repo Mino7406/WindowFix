@@ -18,6 +18,7 @@ namespace wf
 
         HRESULT Attach(HWND taskbar, DWORD hostPid, DWORD timeoutMs, LoadTap loadTap);
         HRESULT Apply(const WfTaskbarAppearance& look);
+        HRESULT ApplyTo(HWND taskbar, const WfTaskbarAppearance& look);
         HRESULT Restore();
 
     private:
@@ -29,7 +30,8 @@ namespace wf
         };
 
         HRESULT Bind(HWND server, DWORD pid, DWORD hostPid, ULONGLONG deadline);
-        HRESULT Tell(UINT message, uint32_t style, bool hideTopLine, uint32_t tint);
+        // `look` is null for kMsgRestore.
+        HRESULT Tell(UINT message, const WfTaskbarAppearance* look, LPARAM l);
 
         SRWLOCK lock_ = SRWLOCK_INIT;
         Link link_{};

@@ -12,6 +12,7 @@ namespace helpers
 {
     inline constexpr HRESULT kNotReady = HRESULT_FROM_WIN32(ERROR_NOT_READY);
     inline constexpr HRESULT kTimedOut = HRESULT_FROM_WIN32(WAIT_TIMEOUT);
+    inline constexpr HRESULT kNotFound = HRESULT_FROM_WIN32(ERROR_NOT_FOUND);
     inline constexpr HRESULT kOtherVersion = HRESULT_FROM_WIN32(ERROR_PRODUCT_VERSION);
 
     inline std::wstring ExeFolder()
@@ -29,13 +30,14 @@ namespace helpers
         return path;
     }
 
-    // The four exports, looked up by their plain names just like P/Invoke does.
+    // The five exports, looked up by their plain names just like P/Invoke does.
     struct Dll
     {
         HMODULE module;
         decltype(&WfTaskbar_GetVersion) GetVersion;
         decltype(&WfTaskbar_Attach) Attach;
         decltype(&WfTaskbar_Apply) Apply;
+        decltype(&WfTaskbar_ApplyTo) ApplyTo;
         decltype(&WfTaskbar_Restore) Restore;
 
         explicit Dll(const std::wstring& path = ExeFolder() + L"WindowFixTaskbar.dll")
@@ -46,6 +48,7 @@ namespace helpers
             Find(GetVersion, "WfTaskbar_GetVersion");
             Find(Attach, "WfTaskbar_Attach");
             Find(Apply, "WfTaskbar_Apply");
+            Find(ApplyTo, "WfTaskbar_ApplyTo");
             Find(Restore, "WfTaskbar_Restore");
         }
 
@@ -178,21 +181,23 @@ namespace helpers
         return nullptr;
     }
 
-    // Another WindowFix process: attaches, applies `argb`, then waits. Ends only when killed.
+    // Another WindowFix process: attaches, applies `argb`, gives `single` (if any) a look of its own, then waits. Ends only
+    // when killed.
+    inline constexpr uint32_t kSingleTint = 0x55AA5500;
     struct Host
     {
         Handle ready = InheritableEvent();
         Handle next = InheritableEvent();
         Child child;
 
-        Host(HWND taskbar, uint32_t argb)
+        Host(HWND taskbar, uint32_t argb, HWND single = nullptr)
             : child(L"\"" + ExePath() + L"\" --host " + Number(taskbar) + L" " + std::to_wstring(argb) + L" " +
-                  Number(ready.value) + L" " + Number(next.value))
+                  Number(ready.value) + L" " + Number(next.value) + L" " + Number(single))
         {
             WaitReady("attach and apply");
         }
 
-        // Once another host has attached: this one calls Restore too late, then Apply too late.
+        // Once another host has attached: this one calls Restore too late, then Apply and ApplyTo too late.
         // Fails unless the call says S_FALSE, "ignored, you are not the current host".
         void RestoreTooLate()
         {
@@ -221,7 +226,7 @@ namespace helpers
     };
 
     // Arguments of `--host`, and its body. An unexpected result becomes the exit code.
-    inline constexpr int kHostArguments = 6;
+    inline constexpr int kHostArguments = 7;
     inline int RunHost(wchar_t** args)
     {
         const auto handle = [&](int i) { return reinterpret_cast<HANDLE>(static_cast<uintptr_t>(_wcstoui64(args[i], nullptr, 10))); };
@@ -232,6 +237,10 @@ namespace helpers
             return result;
         if (const HRESULT result = dll.Apply(&look); result != S_OK)
             return result;
+        const WfTaskbarAppearance singleLook = Look(WfTaskbarStyle_Clear, kSingleTint, false);
+        if (handle(4))
+            if (const HRESULT result = dll.ApplyTo(static_cast<HWND>(handle(4)), &singleLook); result != S_OK)
+                return result;
         SetEvent(ready);
         WaitForSingleObject(next, INFINITE);
         if (const HRESULT result = dll.Restore(); result != S_FALSE)
@@ -239,6 +248,8 @@ namespace helpers
         SetEvent(ready);
         WaitForSingleObject(next, INFINITE);
         if (const HRESULT result = dll.Apply(&look); result != S_FALSE)
+            return result;
+        if (const HRESULT result = dll.ApplyTo(static_cast<HWND>(handle(0)), &look); result != S_FALSE)
             return result;
         SetEvent(ready);
         Sleep(INFINITE);
