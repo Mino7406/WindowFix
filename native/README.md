@@ -15,6 +15,9 @@ WindowFix.exe                                       explorer.exe
   Calls of a host that another one has replaced change nothing and return `S_FALSE`.
 - **Look:** our brush is laid over `Fill` as a finished animation. Windows' own value stays underneath and is never lost.
   A new look takes over from the old one directly, so the original does not show in between.
+- **Other tools:** one that starts while our look is on takes our brush for the original and puts it under ours, or on the
+  bare taskbar, when it ends. The DLL knows its own brushes and then sets the last fill that was not ours. It learns of
+  this through the property's change callback, which stays registered after the first look.
 - **Blur** is `AcrylicBrush` whose `TintLuminosityOpacity` equals its `TintOpacity`, which comes close to the tint simply
   lying on the blurred background. Glass leaves that value to Windows, which also evens out how bright the background is.
   Windows shows the flat tint by itself when transparency effects are off or the battery is saved.

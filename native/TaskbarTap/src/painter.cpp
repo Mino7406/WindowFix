@@ -2,6 +2,7 @@
 
 #include <windows.ui.xaml.hosting.desktopwindowxamlsource.h>
 
+#include <algorithm>
 #include <string_view>
 
 using namespace winrt::Windows::UI::Xaml;
@@ -68,6 +69,15 @@ namespace wf
             overlay.Children().Append(animation);
             return overlay;
         }
+
+        // The property's own value, whether or not our overlay is on.
+        Brush Underneath(const Shape& shape)
+        {
+            return shape.GetAnimationBaseValue(Shape::FillProperty()).try_as<Brush>();
+        }
+
+        // TranslucentTB's part inside Explorer. It stays loaded when the program ends.
+        bool OtherToolCame() { return GetModuleHandleW(L"ExplorerTAP.dll") != nullptr; }
 
         // Other surfaces of Explorer (flyouts, previews) use the same element names.
         bool IsInsideTaskbarFrame(const Shape& shape)
@@ -182,7 +192,7 @@ namespace wf
             try
             {
                 if (piece.removed)
-                    Unpaint(piece);
+                    Forget(piece);
                 else if (piece.onTaskbar)
                 {
                     if (!piece.taskbar)
@@ -350,7 +360,12 @@ namespace wf
     void Painter::FillChanged(UiThread& thread, uint64_t handle)
     {
         const auto found = thread.pieces.find(handle);
-        if (found == thread.pieces.end() || !found->second.brush || found->second.shape.Fill() == found->second.brush)
+        if (found == thread.pieces.end())
+            return;
+        const Piece& piece = found->second;
+        const Brush fill = piece.shape.Fill();
+        // Without a look, all that matters is one of our old brushes coming back.
+        if (piece.brush ? fill == piece.brush : !IsOurs(thread, fill))
             return;
         // Called from inside the property change, so the answer has to wait for the next turn.
         found->second.covered = true;
@@ -378,15 +393,20 @@ namespace wf
     {
         if (plan.kind == BrushKind::Original)
         {
-            Unpaint(piece);
+            Unpaint(thread, piece);
             return;
         }
+        // Once another tool is there, what lies under our look may be its brush. Without our look on, that tool has ended.
+        const Brush below = Underneath(piece.shape);
+        if (!IsOurs(thread, below) && (!piece.overlay || !OtherToolCame()))
+            piece.original = below;
+
         const bool changed = piece.plan != plan;
         if (changed)
             piece.coveredAgain = 0;
 
         if (piece.plan.kind != plan.kind)
-            Cover(piece, MakeBrush(plan));
+            Cover(piece, NewBrush(thread, plan));
         else
         {
             if (changed)
@@ -411,6 +431,19 @@ namespace wf
                 });
     }
 
+    Brush Painter::NewBrush(UiThread& thread, const BrushPlan& plan)
+    {
+        const Brush brush = MakeBrush(plan);
+        std::erase_if(thread.brushes, [](const auto& known) { return !known.get(); });
+        thread.brushes.push_back(brush);
+        return brush;
+    }
+
+    bool Painter::IsOurs(const UiThread& thread, const Brush& brush)
+    {
+        return brush && std::ranges::any_of(thread.brushes, [&](const auto& known) { return known.get() == brush; });
+    }
+
     // The new overlay takes the property over from the old one, which can then be stopped without uncovering the
     // original, not even for a frame.
     void Painter::Cover(Piece& piece, const Brush& brush)
@@ -424,18 +457,35 @@ namespace wf
             before.Stop();
     }
 
-    void Painter::Unpaint(Piece& piece)
+    void Painter::Unpaint(const UiThread& thread, Piece& piece)
+    {
+        const bool oursBelow = IsOurs(thread, Underneath(piece.shape));
+        const Storyboard overlay = std::exchange(piece.overlay, nullptr);
+        piece.brush = nullptr;
+        piece.plan = {};
+        piece.covered = false;
+        if (overlay)
+        {
+            piece.coveredAgain = 0;
+            overlay.Stop();
+        }
+        if (!oursBelow || !MayCoverAgain(piece))
+            return;
+        if (piece.original)
+            piece.shape.Fill(piece.original);
+        else
+            piece.shape.ClearValue(Shape::FillProperty());
+    }
+
+    // For an element that left the tree.
+    void Painter::Forget(Piece& piece)
     {
         if (piece.loaded)
             piece.shape.Loaded(std::exchange(piece.loaded, {}));
         if (piece.fillWatch)
             piece.shape.UnregisterPropertyChangedCallback(Shape::FillProperty(), std::exchange(piece.fillWatch, 0));
-        const Storyboard overlay = std::exchange(piece.overlay, nullptr);
         piece.brush = nullptr;
-        piece.plan = {};
-        piece.covered = false;
-        piece.coveredAgain = 0;
-        if (overlay)
+        if (const Storyboard overlay = std::exchange(piece.overlay, nullptr))
             overlay.Stop();
     }
 }

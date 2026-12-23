@@ -19,6 +19,9 @@ namespace wf
     // Windows' own brush is never overwritten. Ours is laid over it as an animation that has already ended and holds its
     // value, which XAML ranks above the property's own value. Whatever Windows sets meanwhile (theme change, accent
     // colour) lands underneath, and stopping the animation shows the current original again.
+    //
+    // Another tool that starts meanwhile reads our brush as the original one and puts it underneath when it ends. That is
+    // the one case where the property itself is set: back to what was there before.
     class Painter final : public TaskbarSink
     {
     public:
@@ -51,14 +54,16 @@ namespace wf
             BrushPlan plan{};
             winrt::Windows::UI::Xaml::Media::Brush brush{nullptr};
             winrt::Windows::UI::Xaml::Media::Animation::Storyboard overlay{nullptr};
-            int64_t fillWatch = 0;
+            int64_t fillWatch = 0;        // from the first look until the element is gone, also while no look is on
+            winrt::Windows::UI::Xaml::Media::Brush original{nullptr}; // last seen underneath that was not ours
         };
 
         struct UiThread
         {
             winrt::Windows::UI::Core::CoreDispatcher dispatcher{nullptr};
             bool refreshQueued = false;     // guarded by lock_
-            std::map<uint64_t, Piece> pieces; // only touched on that thread
+            std::map<uint64_t, Piece> pieces; // only touched on that thread, like the brushes
+            std::vector<winrt::weak_ref<winrt::Windows::UI::Xaml::Media::Brush>> brushes; // all of ours that still exist
         };
 
         using Sources = std::vector<winrt::weak_ref<winrt::Windows::UI::Xaml::Hosting::DesktopWindowXamlSource>>;
@@ -74,9 +79,12 @@ namespace wf
         void FindTaskbar(Piece& piece);
         HWND TaskbarOf(const winrt::Windows::UI::Xaml::Shapes::Shape& shape);
         void Paint(UiThread& thread, uint64_t handle, Piece& piece, const BrushPlan& plan);
+        static winrt::Windows::UI::Xaml::Media::Brush NewBrush(UiThread& thread, const BrushPlan& plan);
+        static bool IsOurs(const UiThread& thread, const winrt::Windows::UI::Xaml::Media::Brush& brush);
         static void Cover(Piece& piece, const winrt::Windows::UI::Xaml::Media::Brush& brush);
         static bool MayCoverAgain(Piece& piece);
-        static void Unpaint(Piece& piece);
+        static void Unpaint(const UiThread& thread, Piece& piece);
+        static void Forget(Piece& piece);
 
         std::mutex lock_;
         Looks looks_;                                        // guarded by lock_
