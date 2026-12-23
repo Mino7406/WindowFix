@@ -1,6 +1,6 @@
 # WindowFix 인수인계 (다른 PC·세션용)
 
-- 갱신: 2026-11-13 오후 (사무실 PC 세션, Claude)
+- 갱신: 2026-12-23 (투명 작업표시줄, 최적화)
 - 저장소: https://github.com/Mino7406/WindowFix — 브랜치 `main`
 - 이 문서는 사무실 PC 등 **이 대화를 모르는 다른 세션**이 바로 이어서 작업할 수 있게 쓴 것이다.
 
@@ -15,9 +15,9 @@
 git clone https://github.com/Mino7406/WindowFix.git
 ```
 - .NET 10 SDK 필요: `winget install Microsoft.DotNet.SDK.10` (설치 전 사용자에게 확인). PATH에 없으면 `C:\Program Files\dotnet\dotnet.exe`.
-- 테스트: `dotnet test` (현재 136개 전부 통과. 통합 테스트는 실제 창을 잠깐 띄움)
+- 테스트: `dotnet test` (현재 303개 전부 통과. 통합 테스트는 실제 창을 잠깐 띄움)
 - 실행(개발): `dotnet run --project src/WindowFix`
-- 배포 exe: `dotnet publish src/WindowFix -c Release -r win-x64 -o publish` → `publish/WindowFix.exe` 하나(자체 포함, 약 75MB)
+- 배포 exe: `dotnet publish src/WindowFix -c Release -r win-x64 -o publish` → `publish/WindowFix.exe` 하나(자체 포함, 약 70MB)
   - 화면 문구 목록: `docs/ui-text.md` (문구 189개, 파일:줄 링크. 문구를 바꾼 뒤에는 다시 뽑아 줄 것)
   - **WindowFix가 실행 중이면 exe가 잠겨서 publish 실패.** 고정이 켜져 있으면 창을 닫아도 백그라운드에 남는다(정상 동작). 사용자 허락을 받고 프로세스를 종료한 뒤 publish, 끝나면 다시 실행해 줄 것.
 
@@ -30,12 +30,15 @@ git clone https://github.com/Mino7406/WindowFix.git
   - `Apply/` 배치 저장(`PresetCapture`)·적용(`PresetApplier`, 결과 `ApplyOutcome`: NeedsAdmin, LaunchFailed 등)
   - `Lock/` 고정 판단(`LockTracker`), 되돌리기 제한(`SnapBackPolicy`, 사람이 직접 끈 건 항상 되돌림), 일시정지(`LockController`), WinEvent 훅(`WinEventLockService`)
   - `Startup/` 부팅 복원 시퀀스, 시작 등록(Run 키 / "항상 관리자"면 작업 스케줄러), 단일 실행, 종료 규칙(`AppLifetime`)
+  - `Taskbar/` 투명 작업표시줄. `TaskbarController`(백그라운드 작업자 하나, 마지막 요청만 처리), `WindowsTaskbarSensor`(창 이벤트로 7가지 상황을 모니터별로 알아냄, 타이머 없음), `NativeTaskbarLibrary`(DLL을 `%LOCALAPPDATA%\WindowFix\native\<해시>`에 풀고 해시 확인), `Native/WindowFixTaskbar.dll`
+- `native/` — 탐색기 안에서 작업표시줄을 그리는 C++ DLL. **이 PC에서는 빌드하지 않는다**: 이름에 `taskbar`가 든 브랜치를 push하면 GitHub Actions가 빌드하고 시험하며, 통과한 실행의 산출물을 `BUILD.txt`와 함께 `Taskbar/Native/`에 넣는다(`native/README.md`). 헤더의 계약 버전을 올리면 `NativeTaskbarEngine.ApiVersion`도 같이 올릴 것(테스트가 확인함). 탐색기는 한 번 읽은 DLL을 다시 시작할 때까지 놓지 않으므로, 계약 버전이 바뀐 업데이트 뒤에는 재부팅 안내가 나온다.
 - `src/WindowFix` — WPF 화면
   - `MainWindow` 사이드바(배치 목록·우클릭 메뉴·설정) + 배치 화면(창 고정 카드, 미리보기, 이 배치의 창, 창 설정 패널) + 설정 탭
   - `SaveDialog` 새 배치 만들기 / 배치 수정(누른 모니터 크게, 나머지는 썸네일)
   - `Controls/MonitorPreview.cs` 모니터 미리보기(리테인드 모드, hover 들어올림 애니메이션)
   - `FloatingLockButton` 가장자리 고정 탭(8px 막대 + 흰 테두리 → hover 시 펼침, 일시정지면 주황으로 펼친 채, 처음 뜰 때 2.5초 펼쳐 위치 알림). 끌어 놓으면 vsync 맞춘 별도 스레드(DwmFlush)로 0.36초 미끄러진 뒤 0.17초 접힘(겹치지 않게 순서대로), 위치 저장은 접힘 뒤
   - `Dialogs/AppDialog` Windows 기본 MessageBox/InputBox 대체
+  - `TaskbarFeature.cs` + `Controls/TaskbarCard`·`TaskbarLookRow`·`TaskbarLookEditor`·`ColorPicker` 투명 작업표시줄 카드(상황별 모양, 펼친 동안 미리 보기)
   - `Themes/Dark.xaml`, `Light.xaml` + `ThemeManager.cs`(시스템/라이트/다크, 시스템 따라가기)
   - `Tray/` 트레이 아이콘 + 테마 메뉴 렌더러
 - `tests/WindowFix.Core.Tests` — xUnit
