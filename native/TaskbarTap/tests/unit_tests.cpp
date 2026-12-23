@@ -128,10 +128,13 @@ namespace
         }
     };
 
-    LRESULT CALLBACK NewerServerProc(HWND window, UINT message, WPARAM w, LPARAM l)
+    // A DLL of another version that is still in Explorer. All it says is its version.
+    uint32_t otherVersion = 0;
+
+    LRESULT CALLBACK OtherServerProc(HWND window, UINT message, WPARAM w, LPARAM l)
     {
         if (message == wf::kMsgHello)
-            return wf::MakeHello(WF_TASKBAR_API_VERSION + 1, wf::ServerState::Ready);
+            return wf::MakeHello(otherVersion, wf::ServerState::Ready);
         return DefWindowProcW(window, message, w, l);
     }
 
@@ -337,9 +340,14 @@ TEST(Looks_ClosedTaskbarsAreForgotten)
     wf::Looks looks;
     CHECK(looks.SetAll(kOne));
     CHECK(looks.SetOne(closed, kTwo));
+    const wf::Looks copy = looks;
+    CHECK_EQ(2u, TintFor(copy, closed));
     DestroyWindow(closed);
+    // At once, not at the next change: Windows may give the same handle to a new taskbar.
+    CHECK_EQ(1u, TintFor(looks, closed));
+    CHECK_EQ(1u, TintFor(copy, closed));
     CHECK(looks.SetOne(taskbars.a, kTwo));
-    CHECK_EQ(1u, TintFor(looks, closed)); // Windows may use the handle again
+    CHECK_EQ(2u, TintFor(looks, taskbars.a));
 }
 
 TEST(Brushes_TopLine_HidesOnlyWhenAsked)
@@ -357,8 +365,16 @@ TEST(Brushes_NothingWanted_IsOriginal)
 
 TEST(Attach_AnotherVersionLoaded_AsksForRestart)
 {
-    Child explorer(L"\"" + ExePath() + L"\" --newer-server");
-    CHECK_EQ(kOtherVersion, Dll::Get().Attach(WaitForPlainWindow(explorer), GetCurrentProcessId(), 3000));
+    // Version 1 is the first DLL that was built: it knows neither ApplyTo nor Blur and Normal.
+    for (const uint32_t version : {1u, WF_TASKBAR_API_VERSION + 1u})
+    {
+        CHECK(version != WF_TASKBAR_API_VERSION);
+        Child explorer(L"\"" + ExePath() + L"\" --server-of-version " + std::to_wstring(version));
+        CHECK_EQ(kOtherVersion, Dll::Get().Attach(WaitForPlainWindow(explorer), GetCurrentProcessId(), 3000));
+        CHECK_EQ(kOtherVersion, Dll::Get().Attach(WaitForPlainWindow(explorer), GetCurrentProcessId(), 3000));
+        const WfTaskbarAppearance look = Look(WfTaskbarStyle_Clear, 0, true);
+        CHECK_EQ(kNotReady, Dll::Get().Apply(&look)); // nothing is sent to it
+    }
 }
 
 TEST(Attach_ProcessWithoutXaml_TimesOut)
@@ -558,9 +574,10 @@ int wmain(int argc, wchar_t** argv)
         Pump();
         return 0;
     }
-    if (mode == L"--newer-server")
+    if (mode == L"--server-of-version" && argc == 3)
     {
-        CreatePlainWindow(wf::kServerClass, NewerServerProc);
+        otherVersion = static_cast<uint32_t>(_wtoi(argv[2]));
+        CreatePlainWindow(wf::kServerClass, OtherServerProc);
         CreatePlainWindow(kPlainClass, DefWindowProcW);
         Pump();
         return 0;

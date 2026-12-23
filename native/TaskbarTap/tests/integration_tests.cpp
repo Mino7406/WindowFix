@@ -190,6 +190,17 @@ namespace
         CHECK_EQ(S_OK, Dll::Get().ApplyTo(taskbar.window, &look));
     }
 
+    // The window of a taskbar whose content only shows up fake::kEmptyMs later.
+    FakeTaskbar AddEmptyTaskbar(const FakeExplorer& explorer, const FakeTaskbar& first)
+    {
+        PostMessageW(explorer.tray, fake::kAddTaskbar, 2, 0);
+        std::vector<FakeTaskbar> found;
+        CHECK(WaitUntil([&] { return (found = explorer.Taskbars()).size() == 2; }));
+        const FakeTaskbar empty = found[0].window == first.window ? found[1] : found[0];
+        CHECK_EQ(0, empty.Ask(fake::kIsLoaded));
+        return empty;
+    }
+
     int CountServers(DWORD pid)
     {
         int count = 0;
@@ -348,15 +359,58 @@ TEST(ApplyTo_BeforeTheTaskbarIsDrawn_IsKept)
     const FakeTaskbar first = explorer.First();
     CHECK_EQ(S_OK, explorer.Attach());
     Apply(WfTaskbarStyle_Clear, 0x10000000, false);
-    PostMessageW(explorer.tray, fake::kAddTaskbar, 2, 0);
-    std::vector<FakeTaskbar> found;
-    CHECK(WaitUntil([&] { return (found = explorer.Taskbars()).size() == 2; }));
-    const FakeTaskbar second = found[0].window == first.window ? found[1] : found[0];
-    CHECK_EQ(0, second.Ask(fake::kIsLoaded));
+    const FakeTaskbar second = AddEmptyTaskbar(explorer, first);
     ApplyTo(second, WfTaskbarStyle_Clear, 0x20000000, false);
     explorer.WaitForTaskbars(2);
     second.ExpectFill(fake::Brush(fake::kSolid, 0x20000000));
     first.ExpectFill(fake::Brush(fake::kSolid, 0x10000000));
+}
+
+TEST(ApplyTo_BeforeTheTaskbarIsDrawn_EndsWithApply)
+{
+    FakeExplorer explorer;
+    const FakeTaskbar first = explorer.First();
+    CHECK_EQ(S_OK, explorer.Attach());
+    const FakeTaskbar second = AddEmptyTaskbar(explorer, first);
+    ApplyTo(second, WfTaskbarStyle_Clear, 0x20000000, false);
+    Apply(WfTaskbarStyle_Clear, 0x10000000, false);
+    explorer.WaitForTaskbars(2);
+    second.ExpectFill(fake::Brush(fake::kSolid, 0x10000000));
+}
+
+TEST(ApplyTo_BeforeTheTaskbarIsDrawn_EndsWithRestore)
+{
+    FakeExplorer explorer;
+    const FakeTaskbar first = explorer.First();
+    CHECK_EQ(S_OK, explorer.Attach());
+    const FakeTaskbar second = AddEmptyTaskbar(explorer, first);
+    ApplyTo(second, WfTaskbarStyle_Clear, 0x20000000, true);
+    CHECK_EQ(S_OK, Dll::Get().Restore());
+    explorer.WaitForTaskbars(2);
+    Sleep(300);
+    CHECK_EQ(kOriginalLight, second.Fill());
+    CHECK_EQ(kOriginalTopLine, second.TopLine());
+    // Not only late: the taskbar does react to a look of its own now.
+    ApplyTo(second, WfTaskbarStyle_Clear, 0x20000000, false);
+    second.ExpectFill(fake::Brush(fake::kSolid, 0x20000000));
+    CHECK_EQ(kOriginalLight, first.Fill());
+}
+
+TEST(ApplyTo_TaskbarClosedBeforeItIsDrawn_IsForgotten)
+{
+    FakeExplorer explorer;
+    const FakeTaskbar first = explorer.First();
+    CHECK_EQ(S_OK, explorer.Attach());
+    Apply(WfTaskbarStyle_Clear, 0x10000000, false);
+    const FakeTaskbar gone = AddEmptyTaskbar(explorer, first);
+    ApplyTo(gone, WfTaskbarStyle_Clear, 0x20000000, false);
+    PostMessageW(gone.window, WM_CLOSE, 0, 0);
+    CHECK(WaitUntil([&] { return !IsWindow(gone.window); }));
+    const WfTaskbarAppearance look = Look(WfTaskbarStyle_Clear, 0x20000000, false);
+    CHECK_EQ(kNotFound, Dll::Get().ApplyTo(gone.window, &look));
+    PostMessageW(explorer.tray, fake::kAddTaskbar, 0, 0);
+    for (const FakeTaskbar& taskbar : explorer.WaitForTaskbars(2))
+        taskbar.ExpectFill(fake::Brush(fake::kSolid, 0x10000000));
 }
 
 TEST(ApplyTo_NotATaskbar_IsNotFound)

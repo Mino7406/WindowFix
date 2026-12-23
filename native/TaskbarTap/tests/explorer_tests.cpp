@@ -27,7 +27,7 @@ using namespace helpers;
 
 namespace
 {
-    constexpr uint32_t kGreen = 0xFF00FF00, kBlue = 0xFF0000FF, kRed = 0xFFFF0000;
+    constexpr uint32_t kGreen = 0xFF00FF00, kBlue = 0xFF0000FF, kRed = 0xFFFF0000, kGrey = 0xFF404040;
     constexpr uint32_t kDesktop = 0xFFFF00FF;
 
     struct Image
@@ -425,13 +425,17 @@ TEST(Blur_SmearsWhatIsBehind)
     WaitUntil([] { return Spread(Capture(tray)) < 60; }, 3000);
     Sleep(1000);
     const int glass = Spread(Shoot(L"stripes-glass"));
+    Apply(WfTaskbarStyle_Clear, kGrey);
+    ExpectColour(L"stripes-opaque", kGrey);
+    CHECK(Spread(Capture(tray)) < 4); // blurred stripes still differ more than this
 
     if (blurred > 200)
         printf("       transparency effects are off here: blur is shown as its flat tint\n");
     if (effects)
     {
-        CHECK(glass < 60);
-        CHECK(blurred < 60);
+        // Smeared, but not covered: some of the stripes is still there.
+        CHECK(glass < 60 && glass >= 4);
+        CHECK(blurred < 60 && blurred >= 4);
         CHECK(Share(red, [](uint32_t p, size_t) {
             const int r = (p >> 16) & 0xFF, g = (p >> 8) & 0xFF, b = p & 0xFF;
             return r > g + 60 && r > b + 60;
