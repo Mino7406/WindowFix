@@ -63,6 +63,35 @@ public sealed class Win32WindowSystemTests
     }
 
     [Fact]
+    public void GetWindow_OwnWindowOnAStuckThread_StillReadsTitle()
+    {
+        // Like SystemEvents' hidden window at boot: ours, on another thread that answers no messages.
+        using var ready = new ManualResetEventSlim();
+        using var release = new ManualResetEventSlim();
+        var window = new NativeWindow();
+        // Not an STA thread: a wait there would still answer sent messages.
+        var stuck = new Thread(() =>
+        {
+            window.CreateHandle(new CreateParams { Caption = "멈춘 창" });
+            ready.Set();
+            release.Wait();
+            window.DestroyHandle();
+        });
+        stuck.Start();
+        try
+        {
+            Assert.True(ready.Wait(5000));
+
+            Assert.Equal("멈춘 창", _ws.GetWindow(window.Handle)!.Title);
+        }
+        finally
+        {
+            release.Set();
+            stuck.Join(5000);
+        }
+    }
+
+    [Fact]
     public void SetPlacement_OnOwnWindow_RoundTripsRect()
     {
         RunWithForm(form =>
