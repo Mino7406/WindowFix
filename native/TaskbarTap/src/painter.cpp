@@ -397,9 +397,16 @@ namespace wf
             return;
         }
         // Once another tool is there, what lies under our look may be its brush. Without our look on, that tool has ended.
+        const bool otherToolCame = OtherToolCame();
+        // XAML gives the value the colours of a new theme only while nothing lies on it. No frame is drawn in between.
+        const bool lift = std::exchange(piece.themeChanged, false) && piece.overlay && !otherToolCame;
+        if (lift)
+            piece.overlay.Stop();
         const Brush below = Underneath(piece.shape);
-        if (!IsOurs(thread, below) && (!piece.overlay || !OtherToolCame()))
+        if (!IsOurs(thread, below) && (!piece.overlay || !otherToolCame))
             piece.original = below;
+        if (lift)
+            Cover(piece, piece.brush);
 
         const bool changed = piece.plan != plan;
         if (changed)
@@ -419,9 +426,13 @@ namespace wf
         piece.plan = plan;
 
         if (!piece.themeWatch)
-            piece.themeWatch = piece.shape.ActualThemeChanged([this, &thread](auto&&, auto&&) {
+            piece.themeWatch = piece.shape.ActualThemeChanged([this, &thread, handle](auto&&, auto&&) {
                 try
                 {
+                    const auto found = thread.pieces.find(handle);
+                    if (found == thread.pieces.end())
+                        return;
+                    found->second.themeChanged = true;
                     QueueRefresh(thread);
                 }
                 catch (...)

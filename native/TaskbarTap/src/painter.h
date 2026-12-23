@@ -56,6 +56,7 @@ namespace wf
             winrt::Windows::UI::Xaml::Media::Animation::Storyboard overlay{nullptr};
             int64_t fillWatch = 0;        // from the first look until the element is gone, also while no look is on
             winrt::event_token themeWatch{}; // as long as fillWatch: new colours underneath are not reported as a new fill
+            bool themeChanged = false;    // since the last refresh
             winrt::Windows::UI::Xaml::Media::Brush original{nullptr}; // last seen underneath that was not ours
         };
 
