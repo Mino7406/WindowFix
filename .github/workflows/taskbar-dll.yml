@@ -63,10 +63,23 @@ jobs:
           foreach ($name in 'WfTaskbar_GetVersion', 'WfTaskbar_Attach', 'WfTaskbar_Apply', 'WfTaskbar_Restore') {
             if (-not ($exports -cmatch "\s$name(\s|$)")) { throw "missing export: $name" }
           }
-          $imports = & $dumpbin /nologo /dependents out/WindowFixTaskbar.dll
-          $imports
-          if ($imports -match 'vcruntime|msvcp|ucrtbase|api-ms-win-crt') { throw 'the C++ runtime must be linked statically' }
+          # WindowFix loads the DLL with LOAD_LIBRARY_SEARCH_SYSTEM32, so nothing outside System32 may be needed. The C++
+          # runtime is refused even though it exists here: a user's System32 may not have it.
+          $dependents = & $dumpbin /nologo /dependents out/WindowFixTaskbar.dll
+          $dependents
+          $names = $dependents | ForEach-Object { if ($_ -match '^\s+(\S+\.dll)$') { $Matches[1] } }
+          if (-not $names) { throw 'could not read the imports' }
+          foreach ($name in $names) {
+            if ($name -match '^(vcruntime|msvcp|ucrtbase|api-ms-win-crt)') { throw "the C++ runtime must be linked statically: $name" }
+            if ($name -notlike 'api-ms-win-*' -and -not (Test-Path "$env:SystemRoot/System32/$name")) { throw "not a System32 DLL: $name" }
+          }
+          (@('### dumpbin', '```') + $exports + $dependents + '```') >> $env:GITHUB_STEP_SUMMARY
+          $exports + $dependents | Set-Content dumpbin.txt
           if (-not ((& $dumpbin /nologo /headers out/WindowFixTaskbar.dll) -match '8664 machine')) { throw 'not an x64 DLL' }
+      - uses: actions/upload-artifact@v7
+        with:
+          name: dumpbin
+          path: dumpbin.txt
 
   unit:
     needs: build

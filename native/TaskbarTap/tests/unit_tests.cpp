@@ -239,6 +239,36 @@ TEST(Attach_ProcessWithoutXaml_TimesOut)
     CHECK(explorer.Alive());
 }
 
+TEST(Attach_ExplorerEndsMeanwhile_ReturnsEarly)
+{
+    Child explorer(L"\"" + ExePath() + L"\" --plain-window");
+    const HWND taskbar = WaitForPlainWindow(explorer);
+    std::thread later([&] {
+        Sleep(300);
+        explorer.Kill();
+    });
+    const ULONGLONG start = GetTickCount64();
+    const HRESULT result = Dll::Get().Attach(taskbar, GetCurrentProcessId(), 10000);
+    later.join();
+    CHECK(FAILED(result));
+    CHECK(GetTickCount64() - start < 2000);
+}
+
+TEST(FreeingTheDll_WhileItStillLoadsIntoExplorer_IsSafe)
+{
+    Child explorer(L"\"" + ExePath() + L"\" --plain-window");
+    const HWND taskbar = WaitForPlainWindow(explorer);
+    const std::wstring copy = ExeFolder() + L"freed_early.dll";
+    CHECK(CopyFileW((ExeFolder() + L"WindowFixTaskbar.dll").c_str(), copy.c_str(), FALSE));
+    for (int i = 0; i < 5; ++i)
+    {
+        Dll dll(copy);
+        CHECK_EQ(kTimedOut, dll.Attach(taskbar, GetCurrentProcessId(), 150));
+        FreeLibrary(dll.module);
+        CHECK(WaitUntil([] { return GetModuleHandleW(L"freed_early.dll") == nullptr; }, 5000));
+    }
+}
+
 TEST(Attach_ServerNotReadyYet_WaitsForIt)
 {
     Server& server = Server::Get();
@@ -305,25 +335,30 @@ TEST(HostWatch_OlderHostEnding_ChangesNothing)
     CHECK_EQ(1, server.sink.Restores());
 }
 
-TEST(HostWatch_OlderHostRestoringLate_ChangesNothing)
+TEST(HostWatch_OlderHostCallingLate_IsIgnored)
 {
     Server& server = Server::Get();
     Host a(server.taskbar, 1);
     Host b(server.taskbar, 2);
-    a.RestoreLate();
-    server.Settle();
+    CHECK_EQ(2u, server.sink.Applies());
+    a.RestoreTooLate();
     CHECK_EQ(0, server.sink.Restores());
+    a.ApplyTooLate();
+    CHECK_EQ(2u, server.sink.Applies());
+    CHECK_EQ(2u, server.sink.applied[1].tintArgb);
 }
 
-TEST(HostWatch_ReplacedHost_CannotApplyAnyMore)
+TEST(HostWatch_ReplacedHost_CanAttachAgain)
 {
     Server& server = Server::Get();
     CHECK_EQ(S_OK, Dll::Get().Attach(server.taskbar, GetCurrentProcessId(), 3000));
     Host other(server.taskbar, 7);
     const WfTaskbarAppearance look = Look(WfTaskbarStyle_Clear, 9, false);
-    CHECK_EQ(kNotReady, Dll::Get().Apply(&look));
+    CHECK_EQ(S_FALSE, Dll::Get().Apply(&look));
     CHECK_EQ(1u, server.sink.Applies());
-    CHECK_EQ(7u, server.sink.applied[0].tintArgb);
+    CHECK_EQ(S_OK, Dll::Get().Attach(server.taskbar, GetCurrentProcessId(), 3000));
+    CHECK_EQ(S_OK, Dll::Get().Apply(&look));
+    CHECK_EQ(2u, server.sink.Applies());
 }
 
 TEST(HostWatch_LeavesNoHandlesBehind)
@@ -354,7 +389,7 @@ TEST(Explorer_Gone_IsNotReady)
 int wmain(int argc, wchar_t** argv)
 {
     const std::wstring mode = argc > 1 ? argv[1] : L"";
-    if (mode == L"--host" && argc == 7)
+    if (mode == L"--host" && argc == kHostArguments)
         return RunHost(argv + 2);
     if (mode == L"--plain-window")
     {

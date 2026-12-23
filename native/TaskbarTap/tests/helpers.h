@@ -105,7 +105,7 @@ namespace helpers
     inline Handle InheritableEvent()
     {
         SECURITY_ATTRIBUTES inherit{sizeof(inherit), nullptr, TRUE};
-        return Handle(CreateEventW(&inherit, TRUE, FALSE, nullptr));
+        return Handle(CreateEventW(&inherit, FALSE, FALSE, nullptr));
     }
 
     // Every child dies with the test program, however that ends.
@@ -156,6 +156,15 @@ namespace helpers
         }
     };
 
+    // Makes the XAML runtime of `pid` load a diagnostics DLL, the way ours and those of other tools get there.
+    inline HRESULT ConnectToXaml(DWORD pid, const std::wstring& dllPath, const CLSID& tap)
+    {
+        using Connect = HRESULT(WINAPI*)(LPCWSTR, DWORD, LPCWSTR, LPCWSTR, CLSID, LPCWSTR);
+        static const auto connect = reinterpret_cast<Connect>(reinterpret_cast<void*>(GetProcAddress(
+            LoadLibraryExW(L"Windows.UI.Xaml.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32), "InitializeXamlDiagnosticsEx")));
+        return connect ? connect(L"VisualDiagConnection1", pid, L"", dllPath.c_str(), tap, nullptr) : E_NOTIMPL;
+    }
+
     inline HWND FindWindowOf(DWORD pid, const wchar_t* className, HWND parent = nullptr)
     {
         HWND window = nullptr;
@@ -169,48 +178,69 @@ namespace helpers
         return nullptr;
     }
 
-    // A second WindowFix: attaches, applies `argb`, and restores when asked. Ends only when killed.
+    // Another WindowFix process: attaches, applies `argb`, then waits. Ends only when killed.
     struct Host
     {
-        Handle attached = InheritableEvent();
-        Handle restoreNow = InheritableEvent();
-        Handle restored = InheritableEvent();
+        Handle ready = InheritableEvent();
+        Handle next = InheritableEvent();
         Child child;
 
         Host(HWND taskbar, uint32_t argb)
             : child(L"\"" + ExePath() + L"\" --host " + Number(taskbar) + L" " + std::to_wstring(argb) + L" " +
-                  Number(attached.value) + L" " + Number(restoreNow.value) + L" " + Number(restored.value))
+                  Number(ready.value) + L" " + Number(next.value))
         {
-            HANDLE either[] = {attached.value, child.process.value};
-            if (WaitForMultipleObjects(2, either, FALSE, 30000) != WAIT_OBJECT_0)
-                throw std::runtime_error("the host process could not attach");
+            WaitReady("attach and apply");
         }
 
-        void RestoreLate()
+        // Once another host has attached: this one calls Restore too late, then Apply too late.
+        // Fails unless the call says S_FALSE, "ignored, you are not the current host".
+        void RestoreTooLate()
         {
-            SetEvent(restoreNow);
-            if (WaitForSingleObject(restored, 10000) != WAIT_OBJECT_0)
-                throw std::runtime_error("the host process did not restore");
+            SetEvent(next);
+            WaitReady("have its late Restore ignored");
+        }
+        void ApplyTooLate()
+        {
+            SetEvent(next);
+            WaitReady("have its late Apply ignored");
         }
 
     private:
         static std::wstring Number(const void* value) { return std::to_wstring(reinterpret_cast<uintptr_t>(value)); }
+        void WaitReady(const char* what)
+        {
+            HANDLE either[] = {ready.value, child.process.value};
+            if (WaitForMultipleObjects(2, either, FALSE, 30000) == WAIT_OBJECT_0)
+                return;
+            DWORD result = 0;
+            GetExitCodeProcess(child.process, &result);
+            char text[120];
+            sprintf_s(text, "the host process did not %s, it got 0x%08lX", what, result);
+            throw std::runtime_error(text);
+        }
     };
 
-    // Body of `--host`.
+    // Arguments of `--host`, and its body. An unexpected result becomes the exit code.
+    inline constexpr int kHostArguments = 6;
     inline int RunHost(wchar_t** args)
     {
         const auto handle = [&](int i) { return reinterpret_cast<HANDLE>(static_cast<uintptr_t>(_wcstoui64(args[i], nullptr, 10))); };
-        Dll& dll = Dll::Get();
-        if (FAILED(dll.Attach(static_cast<HWND>(handle(0)), GetCurrentProcessId(), 15000)))
-            return 2;
+        const HANDLE ready = handle(2), next = handle(3);
         const WfTaskbarAppearance look = Look(WfTaskbarStyle_Clear, static_cast<uint32_t>(_wcstoui64(args[1], nullptr, 10)), false);
-        if (FAILED(dll.Apply(&look)))
-            return 3;
-        SetEvent(handle(2));
-        WaitForSingleObject(handle(3), INFINITE);
-        dll.Restore();
-        SetEvent(handle(4));
+        Dll& dll = Dll::Get();
+        if (const HRESULT result = dll.Attach(static_cast<HWND>(handle(0)), GetCurrentProcessId(), 15000); result != S_OK)
+            return result;
+        if (const HRESULT result = dll.Apply(&look); result != S_OK)
+            return result;
+        SetEvent(ready);
+        WaitForSingleObject(next, INFINITE);
+        if (const HRESULT result = dll.Restore(); result != S_FALSE)
+            return result;
+        SetEvent(ready);
+        WaitForSingleObject(next, INFINITE);
+        if (const HRESULT result = dll.Apply(&look); result != S_FALSE)
+            return result;
+        SetEvent(ready);
         Sleep(INFINITE);
         return 0;
     }

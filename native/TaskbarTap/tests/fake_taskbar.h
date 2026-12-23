@@ -16,13 +16,18 @@ namespace fake
     inline constexpr UINT kChurn = WM_APP + 102;      // wParam: elements to add and remove again
     inline constexpr wchar_t kChurnDone[] = L"WfChurnDone"; // window property, counts finished churns
 
+    inline constexpr UINT kRemovedAlive = WM_APP + 103; // -> shapes of removed taskbars that something still holds
+
     // To a taskbar window
     inline constexpr UINT kIsLoaded = WM_APP + 110;
     inline constexpr UINT kQueryBrush = WM_APP + 111; // wParam: Shape -> kind << 32 | argb
     inline constexpr UINT kQueryFallback = WM_APP + 112; // acrylic only -> argb
     inline constexpr UINT kSetFill = WM_APP + 113;  // lParam: argb; what Explorer does when its colours change
     inline constexpr UINT kSetTheme = WM_APP + 114; // wParam: 1 = light, 0 = dark
-    inline constexpr UINT kRemove = WM_APP + 115;
+    inline constexpr UINT kRemove = WM_APP + 115; // wParam: 1 = its UI thread ends as well
+    // From now on this Fill is put back whenever it changes, as another customisation tool might do.
+    inline constexpr UINT kGuardFill = WM_APP + 116; // lParam: argb
+    inline constexpr UINT kGuardCount = WM_APP + 117; // -> how often that was necessary
 
     // other_tap.dll: another program's DLL that connected to XAML before ours.
     inline constexpr CLSID kOtherTapClsid = {0x9f3d2a61, 0x47c5, 0x4d0e, {0x8b, 0x1a, 0x60, 0x2e, 0xd4, 0x7b, 0x95, 0x3c}};

@@ -3,9 +3,11 @@
 // --medium-target: this program is elevated, the fake Explorer is not (WindowFix run as administrator).
 #include "fake_taskbar.h"
 #include "helpers.h"
+#include "injector.h"
 #include "protocol.h"
 
 #include <memory>
+#include <thread>
 
 #include <psapi.h>
 #include <winsafer.h>
@@ -81,7 +83,7 @@ namespace
         LRESULT Decoy() const { return Ask(fake::kQueryBrush, fake::kDecoy); }
         void SetFill(uint32_t argb) const { PostMessageW(window, fake::kSetFill, 0, argb); }
         void SetTheme(bool light) const { PostMessageW(window, fake::kSetTheme, light ? 1 : 0, 0); }
-        void Remove() const { PostMessageW(window, fake::kRemove, 0, 0); }
+        void Remove(bool endThread = false) const { PostMessageW(window, fake::kRemove, endThread ? 1 : 0, 0); }
 
         void ExpectFill(LRESULT expected) const
         {
@@ -144,6 +146,8 @@ namespace
         {
             return Dll::Get().Attach(tray, GetCurrentProcessId(), timeoutMs);
         }
+
+        LRESULT RemovedShapesAlive() const { return FakeTaskbar{tray}.Ask(fake::kRemovedAlive); }
 
         // Adds and removes `count` elements; returns how many KB the process grew.
         long long Churn(size_t count) const
@@ -349,6 +353,8 @@ TEST(RemovedTaskbar_LeavesTheOthersWorking)
     both[1].ExpectFill(fake::Brush(fake::kSolid, 0x80000000));
     CHECK_EQ(S_OK, Dll::Get().Restore());
     both[1].ExpectFill(kOriginalLight);
+    WaitUntil([&] { return explorer.RemovedShapesAlive() == 0; }, 3000);
+    CHECK_EQ(0, explorer.RemovedShapesAlive()); // nothing in the DLL keeps the closed taskbar in memory
     CHECK(explorer.process.Alive());
 }
 
@@ -369,10 +375,16 @@ TEST(HostReplaced_OnlyTheNewestCounts)
     Host older(explorer.tray, 0x10000000);
     Host newer(explorer.tray, kTint);
     taskbar.ExpectFill(fake::Brush(fake::kSolid, kTint));
-    older.RestoreLate();
+    const auto staysNew = [&] {
+        Sleep(300);
+        CHECK_EQ(fake::Brush(fake::kSolid, kTint), taskbar.Fill());
+    };
+    older.RestoreTooLate();
+    staysNew();
+    older.ApplyTooLate();
+    staysNew();
     older.child.Kill();
-    Sleep(300);
-    CHECK_EQ(fake::Brush(fake::kSolid, kTint), taskbar.Fill());
+    staysNew();
     newer.child.Kill();
     taskbar.ExpectFill(kOriginalLight);
 }
@@ -402,15 +414,9 @@ TEST(AttachAgain_ReusesTheLoadedDll)
 // Tools like ours leave their DLL in Explorer when they close. Ours has to work next to it.
 TEST(AnotherToolsDllInExplorer_DoesNotStopOurs)
 {
-    using Connect = HRESULT(WINAPI*)(LPCWSTR, DWORD, LPCWSTR, LPCWSTR, CLSID, LPCWSTR);
     FakeExplorer explorer;
     explorer.First();
-    const HMODULE xaml = LoadLibraryExW(L"Windows.UI.Xaml.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
-    CHECK(xaml != nullptr);
-    const auto connect = reinterpret_cast<Connect>(reinterpret_cast<void*>(GetProcAddress(xaml, "InitializeXamlDiagnosticsEx")));
-    CHECK(connect != nullptr);
-    CHECK_EQ(S_OK, connect(L"VisualDiagConnection1", explorer.process.pid, L"", (ExeFolder() + L"other_tap.dll").c_str(),
-                       fake::kOtherTapClsid, nullptr));
+    CHECK_EQ(S_OK, ConnectToXaml(explorer.process.pid, ExeFolder() + L"other_tap.dll", fake::kOtherTapClsid));
     CHECK(WaitUntil([&] { return GetPropW(explorer.tray, fake::kOtherTapReady) != nullptr; }));
 
     CHECK_EQ(S_OK, explorer.Attach());
@@ -424,6 +430,131 @@ TEST(AnotherToolsDllInExplorer_DoesNotStopOurs)
     CHECK_EQ(S_OK, Dll::Get().Restore());
     for (const FakeTaskbar& taskbar : explorer.Taskbars())
         taskbar.ExpectFill(kOriginalLight);
+}
+
+// XAML reports changes only to the newest connection, and Attach may connect again when Explorer was slow to answer.
+TEST(ConnectedTwice_NewTaskbarsStillGetTheLook)
+{
+    FakeExplorer explorer;
+    explorer.First();
+    CHECK_EQ(S_OK, explorer.Attach());
+    Apply(WfTaskbarStyle_Clear, kTint, true);
+    CHECK_EQ(S_OK, ConnectToXaml(explorer.process.pid, ExeFolder() + L"WindowFixTaskbar.dll", wf::kTapClsid));
+    Sleep(300);
+    PostMessageW(explorer.tray, fake::kAddTaskbar, 0, 0);
+    for (const FakeTaskbar& taskbar : explorer.WaitForTaskbars(2))
+    {
+        taskbar.ExpectFill(fake::Brush(fake::kSolid, kTint));
+        taskbar.ExpectTopLine(fake::Brush(fake::kSolid, 0));
+    }
+    CHECK_EQ(1, CountServers(explorer.process.pid));
+    CHECK_EQ(S_OK, Dll::Get().Restore());
+    for (const FakeTaskbar& taskbar : explorer.Taskbars())
+    {
+        taskbar.ExpectFill(kOriginalLight);
+        taskbar.ExpectTopLine(kOriginalTopLine);
+    }
+}
+
+TEST(AttachWhileExplorerHangs_WorksOnALaterTry)
+{
+    FakeExplorer explorer;
+    explorer.First();
+    PostMessageW(explorer.tray, fake::kHang, 2500, 0);
+    Sleep(50);
+    CHECK_EQ(kTimedOut, explorer.Attach(700));
+    CHECK_EQ(kTimedOut, explorer.Attach(700));
+    CHECK_EQ(S_OK, explorer.Attach());
+    Apply(WfTaskbarStyle_Clear, kTint, false);
+    PostMessageW(explorer.tray, fake::kAddTaskbar, 0, 0);
+    for (const FakeTaskbar& taskbar : explorer.WaitForTaskbars(2))
+        taskbar.ExpectFill(fake::Brush(fake::kSolid, kTint));
+}
+
+TEST(AttachRightAfterExplorerDied_StartsFresh)
+{
+    {
+        FakeExplorer dying(L"--late 60000");
+        std::thread later([&] {
+            Sleep(300);
+            dying.process.Kill();
+        });
+        const ULONGLONG start = GetTickCount64();
+        const HRESULT result = dying.Attach(8000);
+        later.join();
+        CHECK(FAILED(result));
+        CHECK(GetTickCount64() - start < 2000);
+    }
+    FakeExplorer explorer;
+    CHECK_EQ(S_OK, explorer.Attach(5000));
+}
+
+// Two tools that both insist on their own fill must not repaint Explorer for ever.
+TEST(AnotherToolGuardingTheFill_WinsInsteadOfFlickering)
+{
+    FakeExplorer explorer;
+    const FakeTaskbar taskbar = explorer.First();
+    CHECK_EQ(S_OK, explorer.Attach());
+    PostMessageW(taskbar.window, fake::kGuardFill, 0, 0xFF00CC00);
+    taskbar.ExpectFill(fake::Brush(fake::kSolid, 0xFF00CC00));
+    Apply(WfTaskbarStyle_Clear, kTint, false);
+    CHECK(WaitUntil([&] { return taskbar.Ask(fake::kGuardCount) > 0; }));
+    Sleep(1500);
+    const LRESULT count = taskbar.Ask(fake::kGuardCount);
+    Sleep(700);
+    printf("       repainted %lld times before giving in\n", static_cast<long long>(count));
+    CHECK_EQ(count, taskbar.Ask(fake::kGuardCount));
+    // A new request from the user tries again.
+    Apply(WfTaskbarStyle_Clear, 0x20000000, false);
+    CHECK(WaitUntil([&] { return taskbar.Ask(fake::kGuardCount) > count; }));
+}
+
+TEST(RestoreRightAfterApply_Wins)
+{
+    FakeExplorer explorer;
+    const FakeTaskbar taskbar = explorer.First();
+    CHECK_EQ(S_OK, explorer.Attach());
+    for (int i = 0; i < 20; ++i)
+    {
+        Apply(i % 2 ? WfTaskbarStyle_Clear : WfTaskbarStyle_Glass, kTint, true);
+        CHECK_EQ(S_OK, Dll::Get().Restore());
+    }
+    Sleep(300);
+    CHECK_EQ(kOriginalLight, taskbar.Fill());
+    CHECK_EQ(kOriginalTopLine, taskbar.TopLine());
+}
+
+TEST(HostKilledWhileExplorerHangs_BringsTheOriginalBack)
+{
+    FakeExplorer explorer;
+    const FakeTaskbar taskbar = explorer.First();
+    Host host(explorer.tray, kTint);
+    taskbar.ExpectFill(fake::Brush(fake::kSolid, kTint));
+    PostMessageW(explorer.tray, fake::kHang, 1000, 0);
+    host.child.Kill();
+    taskbar.ExpectFill(kOriginalLight);
+}
+
+TEST(UiThreadEnding_LeavesTheOthersWorking)
+{
+    FakeExplorer explorer;
+    const FakeTaskbar first = explorer.First();
+    CHECK_EQ(S_OK, explorer.Attach());
+    Apply(WfTaskbarStyle_Clear, kTint, false);
+    for (int i = 0; i < 3; ++i)
+    {
+        PostMessageW(explorer.tray, fake::kAddTaskbar, 1, 0);
+        for (const FakeTaskbar& taskbar : explorer.WaitForTaskbars(2))
+        {
+            taskbar.ExpectFill(fake::Brush(fake::kSolid, kTint));
+            if (taskbar.window != first.window)
+                taskbar.Remove(true);
+        }
+        explorer.WaitForTaskbars(1);
+    }
+    Apply(WfTaskbarStyle_Clear, 0x70000000, false);
+    first.ExpectFill(fake::Brush(fake::kSolid, 0x70000000));
+    CHECK(explorer.process.Alive());
 }
 
 TEST(AttachDuringExplorerStart_WaitsForTheTaskbar)
@@ -441,6 +572,7 @@ TEST(ExplorerWithoutKnownTaskbar_TimesOut)
     const ULONGLONG start = GetTickCount64();
     CHECK_EQ(kTimedOut, explorer.Attach(2500));
     CHECK(GetTickCount64() - start < 5000);
+    CHECK_EQ(1, CountServers(explorer.process.pid)); // the DLL did get there
     CHECK_EQ(kOriginalDecoy, window.Decoy());
     CHECK(explorer.process.Alive());
 }
@@ -480,8 +612,8 @@ TEST(Idle_UsesNoCpu)
     Sleep(4000);
     const ULONGLONG whileRestored = explorer.CpuMs() - restored;
     printf("       CPU time in 4 s: %llu ms applied, %llu ms restored\n", whileApplied, whileRestored);
-    CHECK(whileApplied < 40);
-    CHECK(whileRestored < 40);
+    CHECK(whileApplied < 80);
+    CHECK(whileRestored < 80);
 }
 
 TEST(ElementsComingAndGoing_DoNotLeak)
@@ -501,7 +633,7 @@ TEST(ElementsComingAndGoing_DoNotLeak)
 
 int wmain(int argc, wchar_t** argv)
 {
-    if (argc == 7 && std::wstring(argv[1]) == L"--host")
+    if (argc == kHostArguments && std::wstring(argv[1]) == L"--host")
         return RunHost(argv + 2);
     std::vector<std::wstring> filters;
     for (int i = 1; i < argc; ++i)

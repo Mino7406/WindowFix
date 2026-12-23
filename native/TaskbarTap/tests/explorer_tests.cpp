@@ -3,6 +3,7 @@
 // This changes the desktop colour and the theme, and KILLS EXPLORER. It refuses to run anywhere but on a throw-away
 // GitHub-hosted machine. Exit code: 0 passed, 1 failed, 2 not tested (no XAML taskbar here), 3 refused.
 #include "helpers.h"
+#include "injector.h"
 
 #include <objidl.h>
 #include <psapi.h>
@@ -292,6 +293,17 @@ TEST(AttachAgain_KeepsWorking)
     ExpectOriginal(L"restored-again");
 }
 
+TEST(ConnectedTwice_KeepsWorking)
+{
+    CHECK_EQ(S_OK, ConnectToXaml(explorer, ExeFolder() + L"WindowFixTaskbar.dll", wf::kTapClsid));
+    Sleep(1000);
+    ExplorerIsUnharmed();
+    Apply(WfTaskbarStyle_Clear, kGreen);
+    ExpectColour(L"connected-twice-green", kGreen);
+    CHECK_EQ(S_OK, Dll::Get().Restore());
+    ExpectOriginal(L"connected-twice-restored");
+}
+
 TEST(HostKilled_BringsTheOriginalBack)
 {
     Host host(tray, kGreen);
@@ -305,7 +317,12 @@ TEST(HostReplaced_OnlyTheNewestCounts)
     Host older(tray, kGreen);
     Host newer(tray, kBlue);
     ExpectColour(L"newer-host-blue", kBlue);
-    older.RestoreLate();
+    older.RestoreTooLate();
+    Sleep(500);
+    ExpectColour(L"older-host-restored-late", kBlue);
+    older.ApplyTooLate();
+    Sleep(500);
+    ExpectColour(L"older-host-applied-late", kBlue);
     older.child.Kill();
     Sleep(500);
     ExpectColour(L"older-host-killed", kBlue);
@@ -378,7 +395,7 @@ int wmain(int argc, wchar_t** argv)
         printf("REFUSED: this test kills Explorer and only runs on a GitHub-hosted machine.\n");
         return 3;
     }
-    if (argc == 7 && std::wstring(argv[1]) == L"--host")
+    if (argc == kHostArguments && std::wstring(argv[1]) == L"--host")
         return RunHost(argv + 2);
 
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);

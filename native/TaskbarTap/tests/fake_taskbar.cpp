@@ -18,10 +18,12 @@
 #include <winrt/Windows.UI.Xaml.Media.h>
 #include <winrt/Windows.UI.Xaml.Shapes.h>
 
+#include <algorithm>
 #include <cmath>
 #include <memory>
 #include <string>
 #include <thread>
+#include <vector>
 
 using namespace winrt;
 using namespace winrt::Windows::UI::Xaml;
@@ -68,7 +70,11 @@ namespace
         Grid root{nullptr};
         XamlRectangle shapes[3]{nullptr, nullptr, nullptr};
         Grid churn{nullptr};
+        LRESULT guarded = 0;
     };
+
+    std::vector<weak_ref<XamlRectangle>> removedShapes; // of taskbars on the main UI thread
+    DWORD mainThread = 0;
 
     HWND trayWindow = nullptr;
     HWND firstTaskbar = nullptr;
@@ -77,6 +83,12 @@ namespace
     {
         return (static_cast<uint32_t>(c.A) << 24) | (static_cast<uint32_t>(c.R) << 16) |
                (static_cast<uint32_t>(c.G) << 8) | c.B;
+    }
+
+    SolidColorBrush Solid(uint32_t argb)
+    {
+        return SolidColorBrush(winrt::Windows::UI::Color{static_cast<uint8_t>(argb >> 24),
+            static_cast<uint8_t>(argb >> 16), static_cast<uint8_t>(argb >> 8), static_cast<uint8_t>(argb)});
     }
 
     LRESULT Describe(Brush const& brush)
@@ -107,20 +119,39 @@ namespace
         case fake::kQueryFallback:
             return Pack(taskbar->shapes[0].Fill().as<AcrylicBrush>().FallbackColor());
         case fake::kSetFill:
+            taskbar->shapes[0].Fill(Solid(static_cast<uint32_t>(l)));
+            return 0;
+        case fake::kGuardFill:
         {
-            const auto argb = static_cast<uint32_t>(l);
-            taskbar->shapes[0].Fill(SolidColorBrush(winrt::Windows::UI::Color{static_cast<uint8_t>(argb >> 24),
-                static_cast<uint8_t>(argb >> 16), static_cast<uint8_t>(argb >> 8), static_cast<uint8_t>(argb)}));
+            const Brush brush = Solid(static_cast<uint32_t>(l));
+            taskbar->shapes[0].RegisterPropertyChangedCallback(winrt::Windows::UI::Xaml::Shapes::Shape::FillProperty(),
+                [taskbar, brush](DependencyObject const& sender, DependencyProperty const&) {
+                    const auto shape = sender.as<winrt::Windows::UI::Xaml::Shapes::Shape>();
+                    if (shape.Fill() == brush)
+                        return;
+                    ++taskbar->guarded;
+                    shape.Fill(brush);
+                });
+            taskbar->shapes[0].Fill(brush);
             return 0;
         }
+        case fake::kGuardCount:
+            return taskbar->guarded;
         case fake::kSetTheme:
             taskbar->root.RequestedTheme(w ? ElementTheme::Light : ElementTheme::Dark);
             return 0;
         case fake::kRemove:
             SetWindowLongPtrW(window, GWLP_USERDATA, 0);
+            if (GetCurrentThreadId() == mainThread)
+            {
+                removedShapes.push_back(make_weak(taskbar->shapes[fake::kFill]));
+                removedShapes.push_back(make_weak(taskbar->shapes[fake::kTopLine]));
+            }
             taskbar->source.Close();
             delete taskbar;
             DestroyWindow(window);
+            if (w)
+                PostQuitMessage(0);
             return 0;
         default:
             return DefWindowProcW(window, message, w, l);
@@ -208,6 +239,7 @@ namespace
                     const auto manager = WindowsXamlManager::InitializeForCurrentThread();
                     CreateTaskbar(true);
                     Pump();
+                    manager.Close();
                 }).detach();
             return 0;
         case fake::kHang:
@@ -216,6 +248,8 @@ namespace
         case fake::kChurn:
             Churn(w);
             return 0;
+        case fake::kRemovedAlive:
+            return std::count_if(removedShapes.begin(), removedShapes.end(), [](auto const& shape) { return shape.get() != nullptr; });
         default:
             return DefWindowProcW(window, message, w, l);
         }
@@ -244,6 +278,7 @@ int WINAPI wWinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ LPWSTR, _In_ int)
             late = std::wcstoul(__wargv[++i], nullptr, 10);
     }
 
+    mainThread = GetCurrentThreadId();
     init_apartment(apartment_type::single_threaded);
     Register(fake::kTrayClass, TrayProc);
     Register(fake::kTaskbarClass, TaskbarProc);
