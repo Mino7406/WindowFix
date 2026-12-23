@@ -12,7 +12,7 @@ namespace WindowFix.Core.Taskbar;
 /// </summary>
 internal sealed unsafe class NativeTaskbarEngine(Func<Stream?> openDll, string baseDir) : ITaskbarEngine
 {
-    private const uint ApiVersion = 2; // WF_TASKBAR_API_VERSION
+    internal const uint ApiVersion = 2; // WF_TASKBAR_API_VERSION
     private const int E_FAIL = unchecked((int)0x80004005);
     private const int NotReady = unchecked((int)0x80070015); // HRESULT_FROM_WIN32(ERROR_NOT_READY)
 
