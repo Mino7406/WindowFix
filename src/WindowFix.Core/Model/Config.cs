@@ -61,6 +61,9 @@ public static class ThemeResolver
     };
 }
 
+[System.Text.Json.Serialization.JsonConverter(typeof(System.Text.Json.Serialization.JsonStringEnumConverter<TaskbarStyle>))]
+public enum TaskbarStyle { Clear, Glass }
+
 public sealed class AppSettings
 {
     public ThemeMode Theme { get; set; } = ThemeMode.System;
@@ -83,6 +86,14 @@ public sealed class AppSettings
     public bool ShowLockButton { get; set; } = true;
     public int? LockButtonX { get; set; }
     public int? LockButtonY { get; set; }
+
+    /// <summary>"작업표시줄 투명하게". Keeps WindowFix running in the background, like the lock does.</summary>
+    public bool TaskbarEnabled { get; set; }
+    public TaskbarStyle TaskbarStyle { get; set; } = TaskbarStyle.Clear;
+    /// <summary>"진하기" 0 (fully see-through) to 100 (solid).</summary>
+    public int TaskbarStrength { get; set; }
+    /// <summary>Hide the thin line Windows draws along the top edge of the taskbar.</summary>
+    public bool TaskbarHideTopLine { get; set; } = true;
 }
 
 public sealed class AppConfig

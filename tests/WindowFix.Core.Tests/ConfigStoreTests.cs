@@ -183,6 +183,10 @@ public sealed class ConfigStoreTests : IDisposable
         Assert.Equal(5106, c.Settings.LockButtonX);
         Assert.Equal(ThemeMode.System, c.Settings.Theme);
         Assert.False(c.Settings.AlwaysAdmin);
+        Assert.False(c.Settings.TaskbarEnabled); // new features stay off for existing users
+        Assert.Equal(TaskbarStyle.Clear, c.Settings.TaskbarStyle);
+        Assert.Equal(0, c.Settings.TaskbarStrength);
+        Assert.True(c.Settings.TaskbarHideTopLine);
         Assert.False(File.Exists(ConfigPath + ".bak")); // not treated as corrupt
     }
 

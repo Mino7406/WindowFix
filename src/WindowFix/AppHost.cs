@@ -171,7 +171,7 @@ public sealed class AppHost : IDisposable
     /// <summary>Ends the process when there is nothing left to guard and the user isn't looking at the window.</summary>
     private void ExitIfIdle()
     {
-        if (AppLifetime.ExitWhenIdle(Config.Settings.LockEnabled, _startupRunning, MainVisible)) Shutdown();
+        if (AppLifetime.ExitWhenIdle(Config.Settings.LockEnabled, Config.Settings.TaskbarEnabled, _startupRunning, MainVisible)) Shutdown();
     }
 
     /// <summary>Apply with launch/unhide (the [적용] button), make it the current preset, re-arm the lock.</summary>
@@ -303,7 +303,7 @@ public sealed class AppHost : IDisposable
 
     private void OnMainWindowClosing(object? sender, CancelEventArgs e)
     {
-        if (!AppLifetime.ExitOnMainWindowClose(Config.Settings.LockEnabled, _startupRunning))
+        if (!AppLifetime.ExitOnMainWindowClose(Config.Settings.LockEnabled, Config.Settings.TaskbarEnabled, _startupRunning))
         {
             e.Cancel = true;
             _main!.Hide();
