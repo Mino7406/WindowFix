@@ -200,6 +200,29 @@ public sealed class LockTrackerTests
         Assert.Equal(_clock.UtcNow, _clock.UtcNow);
     }
 
+    [Theory]
+    [InlineData("game.exe", "게임", false)] // no entry wants this window
+    [InlineData("KakaoTalk.exe", "카카오톡", false)] // exactly the saved window
+    [InlineData("KakaoTalk.exe", "채팅방", true)] // a look-alike: is the real one hidden?
+    public void Tracker_Shown_ScansOtherWindowsOnlyForALookAlike(string exe, string title, bool scans)
+    {
+        WindowEntry Kakao(int x) => new()
+        {
+            Match = new WindowMatch { ExeName = "KakaoTalk.exe", SavedTitle = "카카오톡" },
+            Monitor = new MonitorRef { DevicePath = "dev-secondary", Width = 2560, Height = 1440 },
+            Rect = new RelRect(x, 0, 460, 951),
+        };
+        int calls = 0;
+        var shown = Win(20, exe, new PixelRect(0, 0, 400, 600), title: title);
+        var main = Win(9, "KakaoTalk.exe", new PixelRect(0, 0, 460, 951), title: "카카오톡", visible: false);
+        var t = new LockTracker(new Preset { Windows = [Kakao(0), Kakao(500)] }, () => [Primary, Secondary], new SnapBackPolicy(_clock),
+            _ => { calls++; return [shown, main]; });
+
+        t.OnShown(shown);
+
+        Assert.Equal(scans ? 1 : 0, calls); // once, however many entries ask
+    }
+
     [Fact]
     public void Tracker_HasUnboundEntries_TracksBinding()
     {

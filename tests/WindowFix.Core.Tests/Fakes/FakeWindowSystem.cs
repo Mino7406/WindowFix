@@ -38,8 +38,14 @@ internal sealed class FakeWindowSystem : IWindowSystem
         return w;
     }
 
-    public IReadOnlyList<WindowInfo> GetWindows(bool includeHidden) =>
-        Windows.Where(w => includeHidden || w.IsVisible).ToList();
+    /// <summary>How often every window on the PC, hidden ones too, was read (slow: about 6 ms on a real desktop).</summary>
+    public int FullScans { get; private set; }
+
+    public IReadOnlyList<WindowInfo> GetWindows(bool includeHidden)
+    {
+        if (includeHidden) FullScans++;
+        return Windows.Where(w => includeHidden || w.IsVisible).ToList();
+    }
 
     public IReadOnlyList<MonitorInfo> GetMonitors() => Monitors;
 

@@ -169,6 +169,22 @@ public sealed class PresetApplierTests
         Assert.Equal(ApplyOutcome.NotFound, report.Results[0].Outcome);
     }
 
+    [Theory]
+    [InlineData("카카오톡", 0)] // the saved window itself
+    [InlineData("친구랑 채팅방", 1)] // a look-alike: is the real one hidden?
+    public void Apply_ReadsHiddenWindowsOnlyForALookAlike(string title, int fullScans)
+    {
+        var ws = TwoMonitors();
+        ws.Add(Win(20, "KakaoTalk.exe", new PixelRect(100, 100, 400, 600), title: title));
+        var e = Entry("KakaoTalk.exe", new RelRect(1588, 0, 460, 951));
+        e.Match.SavedTitle = "카카오톡";
+
+        var report = new PresetApplier(ws).Apply(PresetOf(e), ApplyOptions.Full);
+
+        Assert.Equal(ApplyOutcome.Applied, report.Results[0].Outcome);
+        Assert.Equal(fullScans, ws.FullScans);
+    }
+
     [Fact]
     public void Apply_DiscordTitleChanged_NoSibling_StillApplied()
     {

@@ -41,9 +41,11 @@ public sealed class LockTracker(Preset preset, Func<IReadOnlyList<MonitorInfo>> 
         if (!WindowMatcher.IsCandidate(w)) return LockDecision.None;
 
         var boundIds = _bound.Values.ToHashSet();
-        var siblings = processWindows?.Invoke(w.ProcessId) ?? [];
+        IReadOnlyList<WindowInfo>? siblings = null;
+        IReadOnlyList<WindowInfo> Siblings() => siblings ??= processWindows?.Invoke(w.ProcessId) ?? [];
         var entry = preset.Windows.FirstOrDefault(e =>
-            !boundIds.Contains(e.Id) && WindowMatcher.Matches(e.Match, w) && !WindowMatcher.IsDecoy(e.Match, w, siblings));
+            !boundIds.Contains(e.Id) && WindowMatcher.Matches(e.Match, w) &&
+            !(WindowMatcher.MayBeDecoy(e.Match, w) && WindowMatcher.IsDecoy(e.Match, w, Siblings())));
         if (entry is null) return LockDecision.None;
 
         var target = TargetOf(entry);
