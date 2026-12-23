@@ -418,6 +418,16 @@ namespace wf
         }
         piece.plan = plan;
 
+        if (!piece.themeWatch)
+            piece.themeWatch = piece.shape.ActualThemeChanged([this, &thread](auto&&, auto&&) {
+                try
+                {
+                    QueueRefresh(thread);
+                }
+                catch (...)
+                {
+                }
+            });
         if (!piece.fillWatch)
             piece.fillWatch = piece.shape.RegisterPropertyChangedCallback(Shape::FillProperty(),
                 [this, &thread, handle](auto&&, auto&&) {
@@ -484,6 +494,8 @@ namespace wf
             piece.shape.Loaded(std::exchange(piece.loaded, {}));
         if (piece.fillWatch)
             piece.shape.UnregisterPropertyChangedCallback(Shape::FillProperty(), std::exchange(piece.fillWatch, 0));
+        if (piece.themeWatch)
+            piece.shape.ActualThemeChanged(std::exchange(piece.themeWatch, {}));
         piece.brush = nullptr;
         if (const Storyboard overlay = std::exchange(piece.overlay, nullptr))
             overlay.Stop();

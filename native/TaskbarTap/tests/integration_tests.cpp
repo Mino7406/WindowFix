@@ -210,6 +210,17 @@ namespace
         return empty;
     }
 
+    // TranslucentTB's DLL, by its name. The real one is in Explorer before the tool touches the taskbar, and never leaves.
+    void LoadToolDll(const FakeExplorer& explorer)
+    {
+        const std::wstring folder = ExeFolder() + L"other tool\\";
+        CreateDirectoryW(folder.c_str(), nullptr);
+        CHECK(CopyFileW((ExeFolder() + L"other_tap.dll").c_str(), (folder + L"ExplorerTAP.dll").c_str(), FALSE) ||
+              GetLastError() == ERROR_SHARING_VIOLATION);
+        CHECK_EQ(S_OK, ConnectToXaml(explorer.process.pid, folder + L"ExplorerTAP.dll", fake::kOtherTapClsid));
+        CHECK(WaitUntil([&] { return GetPropW(explorer.tray, fake::kOtherTapReady) != nullptr; }));
+    }
+
     int CountServers(DWORD pid)
     {
         int count = 0;
@@ -817,6 +828,7 @@ TEST(AnotherToolEndingAfterRestore_DoesNotLeaveOurLookBehind)
     Apply(WfTaskbarStyle_Clear, kTint, true);
     taskbar.ExpectFill(fake::Brush(fake::kSolid, kTint));
     taskbar.ExpectTopLine(fake::Brush(fake::kSolid, 0));
+    LoadToolDll(explorer);
     taskbar.StartTool(kToolFill);
     CHECK_EQ(S_OK, Dll::Get().Restore()); // what WindowFix does when it sees the other tool
     taskbar.ExpectFill(fake::Brush(fake::kSolid, kToolFill));
@@ -849,6 +861,7 @@ TEST(AnotherToolEndingBeforeRestore_DoesNotLeaveOurLookBehind)
         Apply(WfTaskbarStyle_Clear, kTint, true);
         taskbar.ExpectFill(fake::Brush(fake::kSolid, kTint));
         taskbar.ExpectTopLine(fake::Brush(fake::kSolid, 0));
+        LoadToolDll(explorer);
         taskbar.StartTool(kToolFill);
         Apply(kStyles[i], kTints[i], true);
         taskbar.ExpectFill(fake::Brush(kKinds[i], kTints[i]));
@@ -878,14 +891,7 @@ TEST(AnotherToolEnding_BringsBackTheNewestOriginal)
             taskbar.Do(fake::kSetFill, 0, 0xFF0000AA);
         Sleep(200);
         taskbar.ExpectFill(fake::Brush(fake::kSolid, kTint));
-
-        // The DLL of the tool people use, by its name.
-        const std::wstring folder = ExeFolder() + L"other tool\\";
-        CreateDirectoryW(folder.c_str(), nullptr);
-        CHECK(CopyFileW((ExeFolder() + L"other_tap.dll").c_str(), (folder + L"ExplorerTAP.dll").c_str(), FALSE) ||
-              GetLastError() == ERROR_SHARING_VIOLATION);
-        CHECK_EQ(S_OK, ConnectToXaml(explorer.process.pid, folder + L"ExplorerTAP.dll", fake::kOtherTapClsid));
-        CHECK(WaitUntil([&] { return GetPropW(explorer.tray, fake::kOtherTapReady) != nullptr; }));
+        LoadToolDll(explorer);
         taskbar.StartTool(kToolFill);
         Sleep(200);
         CHECK_EQ(S_OK, Dll::Get().Restore());
@@ -903,6 +909,7 @@ TEST(AnotherToolInsistingOnOurOldLook_IsNotFoughtForEver)
     CHECK_EQ(S_OK, explorer.Attach());
     Apply(WfTaskbarStyle_Clear, kTint, false);
     taskbar.ExpectFill(fake::Brush(fake::kSolid, kTint));
+    LoadToolDll(explorer);
     taskbar.StartTool(kToolFill);
     CHECK_EQ(S_OK, Dll::Get().Restore());
     taskbar.ExpectFill(fake::Brush(fake::kSolid, kToolFill));
