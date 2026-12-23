@@ -15,8 +15,9 @@ namespace wf
         using Look = std::optional<WfTaskbarAppearance>; // empty: the original taskbar
 
         // For every taskbar, including those that show up later. Ends the looks of single taskbars.
-        bool SetAll(Look look)
+        bool SetAll(const Look& look)
         {
+            ForgetClosed();
             if (own_.empty() && Same(all_, look))
                 return false;
             own_.clear();
@@ -27,12 +28,12 @@ namespace wf
         // For one taskbar, until the next SetAll.
         bool SetOne(HWND taskbar, const WfTaskbarAppearance& look)
         {
-            std::erase_if(own_, [](const auto& entry) { return !IsWindow(entry.first); });
+            ForgetClosed();
             if (Same(For(taskbar), look))
                 return false;
             if (Same(all_, look))
                 own_.erase(taskbar);
-            else
+            else if (SetPropW(taskbar, kMark, reinterpret_cast<HANDLE>(1)))
                 own_[taskbar] = look;
             return true;
         }
@@ -41,10 +42,21 @@ namespace wf
         Look For(HWND taskbar) const
         {
             const auto found = own_.find(taskbar);
-            return found == own_.end() ? all_ : Look(found->second);
+            return found == own_.end() || !IsMarked(taskbar) ? all_ : Look(found->second);
         }
 
     private:
+        // Windows gives the handle of a closed window to a new one some day. The mark goes away with the window it was put
+        // on, so a new taskbar never gets the look of an old one. It is not taken off otherwise: a refresh may be under way
+        // with a copy of these looks, and a mark without an entry means nothing.
+        static constexpr wchar_t kMark[] = L"WindowFixTaskbar.Look";
+        static bool IsMarked(HWND window) { return GetPropW(window, kMark) != nullptr; }
+
+        void ForgetClosed()
+        {
+            std::erase_if(own_, [](const auto& entry) { return !IsMarked(entry.first); });
+        }
+
         static bool Same(const Look& a, const Look& b)
         {
             if (!a || !b)
