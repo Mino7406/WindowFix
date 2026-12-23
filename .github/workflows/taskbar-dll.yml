@@ -98,9 +98,23 @@ jobs:
         with:
           name: build-output
           path: out
-      - run: |
-          [Environment]::OSVersion.Version.ToString()
-          out/integration_tests.exe ${{ matrix.options }}
+      - run: out/integration_tests.exe ${{ matrix.options }}
+      # Our look is held by a XAML animation, so it must also appear when animations are turned off in Windows (and on,
+      # whichever the runner starts with).
+      - name: Same with the Windows animation setting flipped
+        run: |
+          Add-Type -Namespace Native -Name Spi -MemberDefinition @'
+          [DllImport("user32.dll", SetLastError = true)] public static extern bool SystemParametersInfoW(uint action, uint w, ref int value, uint flags);
+          [DllImport("user32.dll", SetLastError = true)] public static extern bool SystemParametersInfoW(uint action, uint w, IntPtr value, uint flags);
+          '@
+          $on = 0
+          if (-not [Native.Spi]::SystemParametersInfoW(0x1042, 0, [ref]$on, 0)) { throw 'cannot read the setting' }
+          if (-not [Native.Spi]::SystemParametersInfoW(0x1043, 0, [IntPtr](1 - $on), 3)) { throw 'cannot change the setting' }
+          $now = 0
+          [void][Native.Spi]::SystemParametersInfoW(0x1042, 0, [ref]$now, 0)
+          "       Windows animations: $on before, $now now"
+          if ($now -eq $on) { throw 'the setting did not change' }
+          out/integration_tests.exe ${{ matrix.options }} Clear_ TopLine_ Glass_ Restore_ Windows Theme NewTaskbars
           exit $LASTEXITCODE
 
   package:

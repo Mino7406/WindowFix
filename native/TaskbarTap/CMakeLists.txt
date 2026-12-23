@@ -32,6 +32,10 @@ add_dependencies(integration_tests WindowFixTaskbar)
 add_executable(fake_taskbar WIN32 tests/fake_taskbar.cpp tests/fake_taskbar.manifest)
 target_link_libraries(fake_taskbar PRIVATE windowsapp)
 
-set_target_properties(WindowFixTaskbar unit_tests integration_tests fake_taskbar PROPERTIES
+# Stand-in for the DLL of another taskbar tool that is already inside Explorer.
+add_library(other_tap SHARED tests/other_tap.cpp tests/other_tap.def)
+target_link_libraries(other_tap PRIVATE windowsapp)
+
+set_target_properties(WindowFixTaskbar unit_tests integration_tests fake_taskbar other_tap PROPERTIES
   RUNTIME_OUTPUT_DIRECTORY "$<1:${CMAKE_BINARY_DIR}/out>"
   PDB_OUTPUT_DIRECTORY "$<1:${CMAKE_BINARY_DIR}/out>")

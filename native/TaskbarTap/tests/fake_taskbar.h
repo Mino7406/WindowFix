@@ -24,6 +24,10 @@ namespace fake
     inline constexpr UINT kSetTheme = WM_APP + 114; // wParam: 1 = light, 0 = dark
     inline constexpr UINT kRemove = WM_APP + 115;
 
+    // other_tap.dll: another program's DLL that connected to XAML before ours.
+    inline constexpr CLSID kOtherTapClsid = {0x9f3d2a61, 0x47c5, 0x4d0e, {0x8b, 0x1a, 0x60, 0x2e, 0xd4, 0x7b, 0x95, 0x3c}};
+    inline constexpr wchar_t kOtherTapReady[] = L"WfOtherTapReady"; // property of the tray window
+
     enum Shape : WPARAM
     {
         kFill = 0,

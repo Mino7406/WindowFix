@@ -399,6 +399,33 @@ TEST(AttachAgain_ReusesTheLoadedDll)
     CHECK_EQ(1, CountServers(explorer.process.pid));
 }
 
+// Tools like ours leave their DLL in Explorer when they close. Ours has to work next to it.
+TEST(AnotherToolsDllInExplorer_DoesNotStopOurs)
+{
+    using Connect = HRESULT(WINAPI*)(LPCWSTR, DWORD, LPCWSTR, LPCWSTR, CLSID, LPCWSTR);
+    FakeExplorer explorer;
+    explorer.First();
+    const HMODULE xaml = LoadLibraryExW(L"Windows.UI.Xaml.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
+    CHECK(xaml != nullptr);
+    const auto connect = reinterpret_cast<Connect>(reinterpret_cast<void*>(GetProcAddress(xaml, "InitializeXamlDiagnosticsEx")));
+    CHECK(connect != nullptr);
+    CHECK_EQ(S_OK, connect(L"VisualDiagConnection1", explorer.process.pid, L"", (ExeFolder() + L"other_tap.dll").c_str(),
+                       fake::kOtherTapClsid, nullptr));
+    CHECK(WaitUntil([&] { return GetPropW(explorer.tray, fake::kOtherTapReady) != nullptr; }));
+
+    CHECK_EQ(S_OK, explorer.Attach());
+    Apply(WfTaskbarStyle_Clear, kTint, true);
+    PostMessageW(explorer.tray, fake::kAddTaskbar, 0, 0);
+    for (const FakeTaskbar& taskbar : explorer.WaitForTaskbars(2))
+    {
+        taskbar.ExpectFill(fake::Brush(fake::kSolid, kTint));
+        taskbar.ExpectTopLine(fake::Brush(fake::kSolid, 0));
+    }
+    CHECK_EQ(S_OK, Dll::Get().Restore());
+    for (const FakeTaskbar& taskbar : explorer.Taskbars())
+        taskbar.ExpectFill(kOriginalLight);
+}
+
 TEST(AttachDuringExplorerStart_WaitsForTheTaskbar)
 {
     FakeExplorer explorer(L"--late 1500");

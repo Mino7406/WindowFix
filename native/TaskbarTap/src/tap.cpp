@@ -37,6 +37,19 @@ namespace wf
             }
         };
 
+        // The XAML runtime allocates these strings for every report and leaves freeing them to the callback.
+        struct ElementStrings
+        {
+            const VisualElement& element;
+            ~ElementStrings()
+            {
+                SysFreeString(element.Type);
+                SysFreeString(element.Name);
+                SysFreeString(element.SrcInfo.FileName);
+                SysFreeString(element.SrcInfo.Hash);
+            }
+        };
+
         // Reports every element that enters or leaves any XAML tree of the process, on the UI thread it happens on.
         struct TreeWatcher : winrt::implements<TreeWatcher, IVisualTreeServiceCallback2>
         {
@@ -45,6 +58,7 @@ namespace wf
             HRESULT STDMETHODCALLTYPE OnVisualTreeChange(ParentChildRelation, VisualElement element,
                 VisualMutationType change) noexcept override
             {
+                const ElementStrings owned{element};
                 try
                 {
                     Painter& painter = Runtime::Get().painter;
