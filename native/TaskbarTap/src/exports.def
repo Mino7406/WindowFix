@@ -1,0 +1,8 @@
+LIBRARY WindowFixTaskbar
+EXPORTS
+    WfTaskbar_GetVersion
+    WfTaskbar_Attach
+    WfTaskbar_Apply
+    WfTaskbar_Restore
+    DllGetClassObject PRIVATE
+    DllCanUnloadNow   PRIVATE
