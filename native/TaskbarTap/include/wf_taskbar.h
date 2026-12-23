@@ -37,6 +37,7 @@ HRESULT __stdcall WfTaskbar_GetVersion(uint32_t* version);
 //   S_OK                                        ready
 //   HRESULT_FROM_WIN32(ERROR_PRODUCT_VERSION)   0x80070666: another API version is still loaded in this Explorer
 //   HRESULT_FROM_WIN32(WAIT_TIMEOUT)            0x80070102: Explorer did not get ready within timeoutMs
+//   HRESULT_FROM_WIN32(ERROR_INVALID_WINDOW_HANDLE) 0x80070578: no such taskbar, or its Explorer ended meanwhile: find the new one
 HRESULT __stdcall WfTaskbar_Attach(HWND taskbar, DWORD hostPid, DWORD timeoutMs);
 
 // Applies to every taskbar on every monitor, and to taskbars that show up later. Returns without waiting for a repaint.

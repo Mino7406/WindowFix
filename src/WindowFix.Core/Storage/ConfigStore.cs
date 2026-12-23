@@ -70,10 +70,23 @@ public sealed class ConfigStore(string path)
         }
     }
 
+    private static void FillGaps(TaskbarLooks looks)
+    {
+        var defaults = new TaskbarLooks();
+        looks.Desktop ??= defaults.Desktop;
+        looks.VisibleWindow ??= defaults.VisibleWindow;
+        looks.MaximizedWindow ??= defaults.MaximizedWindow;
+        looks.StartOpened ??= defaults.StartOpened;
+        looks.SearchOpened ??= defaults.SearchOpened;
+        looks.TaskViewOpened ??= defaults.TaskViewOpened;
+        looks.BatterySaver ??= defaults.BatterySaver;
+    }
+
     private static AppConfig Normalize(AppConfig c)
     {
         c.Presets ??= [];
         c.Settings ??= new AppSettings();
+        FillGaps(c.Settings.TaskbarLooks ??= new TaskbarLooks());
         c.Presets.RemoveAll(p => p is null);
         foreach (var p in c.Presets)
         {

@@ -137,7 +137,7 @@ public sealed class AppHost : IDisposable
     private async Task RunStartupAsync()
     {
         var s = Config.Settings;
-        var preset = Config.Presets.FirstOrDefault(p => p.Id == (s.StartupPresetId ?? s.CurrentPresetId));
+        var preset = StartupSequence.PresetToRestore(Config);
         // The startup layout becomes the current one *before* the lock is armed, so the lock and the restore
         // agree on where windows go (otherwise they fight until the restore ends).
         if (preset is not null && s.CurrentPresetId != preset.Id)

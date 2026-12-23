@@ -208,6 +208,17 @@ public sealed class TaskbarControllerTests : IDisposable
         Assert.Equal(TaskbarResult.Applied, await Apply(2));
     }
 
+    [Fact]
+    public async Task Apply_TranslucentTbStartedLater_TakesOurLookAway()
+    {
+        await Apply(1);
+        _engine.OtherTool = true;
+
+        Assert.Equal(TaskbarResult.OtherToolRunning, await Apply(2));
+
+        Assert.Equal(["Attach 100", "Apply 1", "Restore"], _engine.Calls);
+    }
+
     // ---- attaching ----
 
     [Fact]
@@ -383,6 +394,17 @@ public sealed class TaskbarControllerTests : IDisposable
         Assert.Equal("Apply 2", _engine.Calls[^1]);
     }
 
+    [Fact]
+    public async Task Restore_SecondTime_PutsTaskbarBackAgain()
+    {
+        await Apply(1);
+        await Restore();
+        await Apply(2); // the DLL is still attached
+        await Restore();
+
+        Assert.Equal(["Attach 100", "Apply 1", "Restore", "Apply 2", "Restore"], _engine.Calls);
+    }
+
     // ---- Explorer restarts ----
 
     [Fact]
@@ -499,6 +521,28 @@ public sealed class TaskbarControllerTests : IDisposable
         Assert.Equal(TaskbarResult.Failed, RestartExplorer());  // third
     }
 
+    [Theory]
+    [InlineData(FakeTaskbarEngine.WindowGone, 100)] // its window is still found for a moment
+    [InlineData(FakeTaskbarEngine.WindowGone, 0)]
+    [InlineData(FakeTaskbarEngine.Fail, 0)]         // any error counts when the taskbar is not the same one any more
+    [InlineData(FakeTaskbarEngine.Fail, 101)]
+    public async Task Attach_ExplorerEndsMeanwhile_AttachesToTheNewOne(int error, int taskbarAfterwards)
+    {
+        _engine.OnAttach = () =>
+        {
+            if (_engine.Taskbar != 100) return FakeTaskbarEngine.Ok;
+            _engine.Taskbar = taskbarAfterwards;
+            return error;
+        };
+        _onDelay = () => { _engine.Taskbar = 101; return Task.CompletedTask; };
+
+        Assert.Equal(TaskbarResult.Applied, await Apply(1));
+
+        Assert.Equal(["Attach 100", "Attach 101", "Apply 1"], _engine.Calls);
+        Assert.Equal(TaskbarResult.Applied, NextCompleted());
+        Assert.Empty(_completed); // the switch must not go off in between
+    }
+
     [Fact]
     public async Task ExplorerDiesOnEveryAttach_StopsAfterThreeExplorers()
     {
@@ -507,7 +551,7 @@ public sealed class TaskbarControllerTests : IDisposable
         {
             _engine.RestartExplorer();
             _controller.OnTaskbarCreated();
-            return FakeTaskbarEngine.Timeout;
+            return FakeTaskbarEngine.WindowGone;
         };
 
         Assert.Equal(TaskbarResult.Failed, await Apply(1));
@@ -622,6 +666,39 @@ public sealed class TaskbarControllerTests : IDisposable
         await _controller.ApplyAsync(Situations()).WaitAsync(Safety);
 
         Assert.Equal(["Attach 100", "Apply 1", "ApplyTo 100 6"], _engine.Calls);
+    }
+
+    [Fact]
+    public async Task Situation_SwitchedOffAndOnWhileAttaching_IsKept()
+    {
+        // The sensor was never told to stop, so it does not report the same situation again.
+        var gate = new Gate();
+        _engine.OnAttach = () => { gate.Pass(); return FakeTaskbarEngine.Ok; };
+        var first = _controller.ApplyAsync(Situations()).WaitAsync(Safety);
+        gate.WaitUntilEntered();
+        _sensor.Raise((Main, Maximized), (Second, Nothing));
+
+        var off = Restore();
+        var on = _controller.ApplyAsync(Situations()).WaitAsync(Safety);
+        gate.Release();
+        await Task.WhenAll(first, off, on);
+
+        Assert.Equal("ApplyTo 100 6", _engine.Calls[^1]);
+    }
+
+    [Fact]
+    public async Task Situation_FromBeforeSwitchingOff_IsForgotten()
+    {
+        await ApplySituations();
+        _sensor.Raise((Main, Maximized), (Second, Nothing));
+        WaitForCalls("ApplyTo 100 6");
+        await Restore();
+        _sensor.Raise((Main, Maximized), (Second, Nothing)); // was already on its way
+        _engine.Forget();
+
+        await _controller.ApplyAsync(Situations()).WaitAsync(Safety);
+
+        AssertStaysAt("Apply 1");
     }
 
     [Fact]
@@ -840,6 +917,8 @@ public sealed class TaskbarControllerTests : IDisposable
         if (toolStartedLater) await ApplySituations();
         _engine.OtherTool = true;
         Assert.Equal(TaskbarResult.OtherToolRunning, await _controller.ApplyAsync(Situations()).WaitAsync(Safety));
+
+        _engine.Forget();
 
         _controller.Preview(TaskbarState.StartOpened);
         _sensor.Raise((Main, Maximized), (Second, Nothing)); // was already on its way

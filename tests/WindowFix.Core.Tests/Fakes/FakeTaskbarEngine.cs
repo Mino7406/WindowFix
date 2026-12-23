@@ -8,6 +8,8 @@ internal sealed class FakeTaskbarEngine : ITaskbarEngine
     public const int Ok = 0;
     public const int Fail = unchecked((int)0x80004005);
     public const int Timeout = unchecked((int)0x80070102);
+    /// <summary>What Attach really returns when Explorer ends meanwhile (ERROR_INVALID_WINDOW_HANDLE).</summary>
+    public const int WindowGone = unchecked((int)0x80070578);
     public const int NotFound = unchecked((int)0x80070490);
     public const int NotReady = unchecked((int)0x80070015);
     public const int OtherVersion = unchecked((int)0x80070666);

@@ -205,6 +205,56 @@ public sealed class ConfigStoreTests : IDisposable
         Assert.Equal(c.Settings.TaskbarLooks, store.Load().Settings.TaskbarLooks);
     }
 
+    [Theory]
+    [InlineData("\"Sparkle\"")]
+    [InlineData("99")]
+    [InlineData("null")]
+    [InlineData("{ \"Name\": \"Sparkle\" }")]
+    public void TaskbarStyle_FromALaterVersion_KeepsEverythingElse(string style)
+    {
+        Directory.CreateDirectory(_dir);
+        File.WriteAllText(ConfigPath, $$"""
+        { "Presets": [ { "Name": "평소" } ],
+          "Settings": { "TaskbarLooks": { "Desktop": { "Style": {{style}}, "Argb": 5 }, "VisibleWindow": { "Style": "Blur" } } } }
+        """);
+
+        var c = new ConfigStore(ConfigPath).Load();
+
+        Assert.Equal("평소", Assert.Single(c.Presets).Name);
+        Assert.Equal(new TaskbarLook { Argb = 5 }, c.Settings.TaskbarLooks.Desktop);
+        Assert.Equal(TaskbarStyle.Blur, c.Settings.TaskbarLooks.VisibleWindow.Style);
+        Assert.False(File.Exists(ConfigPath + ".bak"));
+    }
+
+    [Theory]
+    [InlineData("null")]
+    [InlineData("{ \"Desktop\": null, \"VisibleWindow\": null, \"MaximizedWindow\": null, \"StartOpened\": null, \"SearchOpened\": null, \"TaskViewOpened\": null, \"BatterySaver\": null }")]
+    public void TaskbarLooks_Null_AreFilledWithDefaults(string looks)
+    {
+        Directory.CreateDirectory(_dir);
+        File.WriteAllText(ConfigPath, $$"""{ "Settings": { "TaskbarLooks": {{looks}} } }""");
+
+        Assert.Equal(new TaskbarLooks(), new ConfigStore(ConfigPath).Load().Settings.TaskbarLooks);
+    }
+
+    [Fact]
+    public void TaskbarFailure_IsRememberedUntilSwitchedOnAgain() // WindowFix may end right after it, before anyone saw the reason
+    {
+        var store = new ConfigStore(ConfigPath);
+        var c = new AppConfig();
+        c.Settings.SwitchTaskbar(true);
+        c.Settings.TaskbarGaveUp();
+        store.Save(c);
+
+        var s = store.Load().Settings;
+        Assert.False(s.TaskbarEnabled);
+        Assert.True(s.TaskbarFailed);
+
+        s.SwitchTaskbar(true);
+        Assert.True(s.TaskbarEnabled);
+        Assert.False(s.TaskbarFailed);
+    }
+
     [Fact]
     public void Save_IsAtomic_TempThenReplace()
     {

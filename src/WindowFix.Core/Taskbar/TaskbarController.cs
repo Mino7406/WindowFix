@@ -18,6 +18,7 @@ namespace WindowFix.Core.Taskbar;
 public sealed class TaskbarController : ITaskbarController
 {
     private const int TimedOut = unchecked((int)0x80070102);           // HRESULT_FROM_WIN32(WAIT_TIMEOUT)
+    private const int WindowGone = unchecked((int)0x80070578);         // HRESULT_FROM_WIN32(ERROR_INVALID_WINDOW_HANDLE)
     private const int OtherVersionLoaded = unchecked((int)0x80070666); // HRESULT_FROM_WIN32(ERROR_PRODUCT_VERSION)
     private const int NoSuchTaskbar = unchecked((int)0x80070490);      // HRESULT_FROM_WIN32(ERROR_NOT_FOUND)
     private const int BackgroundNotFound = unchecked((int)0x80004005); // E_FAIL, from ApplyTo only: another call looks again
@@ -57,7 +58,8 @@ public sealed class TaskbarController : ITaskbarController
     private bool _disposed;
     private TaskbarLooks? _wanted;       // null = off: never applied, restored or given up
     private TaskbarState? _preview;
-    private IReadOnlyList<TaskbarReading> _readings = [];
+    private bool _watching;
+    private IReadOnlyList<TaskbarReading> _readings = []; // kept as long as the sensor watches: it reports only changes
     private bool _stale;                 // situation or preview changed: compare with what is shown
     private nint _attachedTo;            // taskbar the DLL is ready in, 0 = attach first
     private nint _knownTaskbar;          // last taskbar seen since the feature went on; another one means Explorer restarted
@@ -94,7 +96,6 @@ public sealed class TaskbarController : ITaskbarController
             {
                 _restarts.Clear(); // switched on (again): earlier restarts no longer count
                 _knownTaskbar = 0;
-                _readings = [];
             }
             _wanted = copy;
             return _next is null && _current is { TakesNewerLooks: true } current ? current.Done.Task : Post(restores: false);
@@ -156,6 +157,7 @@ public sealed class TaskbarController : ITaskbarController
     {
         lock (_gate)
         {
+            if (!_watching) return; // was still on its way
             _readings = readings;
             CompareSoon();
         }
@@ -250,8 +252,9 @@ public sealed class TaskbarController : ITaskbarController
         {
             StopWatching();
             _showing = false; // a preview must not paint over another tool either
-            // The switch goes off after a failure, so the taskbar must not stay half changed.
-            if (result == TaskbarResult.Failed) Restore();
+            // The switch goes off after a failure, so the taskbar must not stay half changed. And another tool may have
+            // started after us: our look must not stay on top of its own.
+            if (result is TaskbarResult.Failed or TaskbarResult.OtherToolRunning) Restore();
         }
         return result;
     }
@@ -303,7 +306,9 @@ public sealed class TaskbarController : ITaskbarController
             }
             Log(taskbar == 0 ? $"attempt {attempt}: no taskbar" : $"attempt {attempt}: attach 0x{hr:X8}");
             if (hr == OtherVersionLoaded) return TaskbarResult.RestartNeeded;
-            if (hr != TimedOut || attempt == MaxAttachAttempts) return TaskbarResult.Failed;
+            // Explorer ended meanwhile: not a failure, the next one gets its own attempt (MayUse stops an endless loop).
+            bool mayWorkLater = hr is TimedOut or WindowGone || _engine.FindTaskbar() != taskbar;
+            if (!mayWorkLater || attempt == MaxAttachAttempts) return TaskbarResult.Failed;
             if (!await WaitToRetryAsync().ConfigureAwait(false)) return null;
         }
 
@@ -320,6 +325,7 @@ public sealed class TaskbarController : ITaskbarController
         }
         Watch(latestNeeds, attachedTo); // the switches may have changed while attaching
         _showing = false;
+        _mayBeChanged = true; // also when still attached from before the last restore
         int applied = Show(target);
         if (applied < 0)
         {
@@ -496,13 +502,22 @@ public sealed class TaskbarController : ITaskbarController
     /// <summary>Situations are an extra: a problem with watching them must not stop the taskbar from being changed.</summary>
     private void Watch(TaskbarWatch what, nint taskbar)
     {
+        bool on = what != TaskbarWatch.None;
+        if (on)
+            lock (_gate) _watching = true; // before the first report can come
         try
         {
-            _sensor.Watch(what, what == TaskbarWatch.None ? 0 : taskbar);
+            _sensor.Watch(what, on ? taskbar : 0);
         }
         catch (Exception ex)
         {
             Log($"watch failed: {ex}");
+        }
+        if (on) return;
+        lock (_gate)
+        {
+            _watching = false;
+            _readings = [];
         }
     }
 

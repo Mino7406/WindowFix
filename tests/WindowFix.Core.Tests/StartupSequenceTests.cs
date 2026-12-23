@@ -139,4 +139,28 @@ public sealed class StartupSequenceTests
             Sequence().RunAsync(new Preset { Windows = [Entry("Discord.exe")] }, cts.Token));
         Assert.True(_delays <= 3);
     }
+
+    [Theory]
+    [InlineData(false, false, null)]      // only the transparent taskbar starts WindowFix: leave the windows alone
+    [InlineData(true, false, "current")]
+    [InlineData(false, true, "startup")]
+    [InlineData(true, true, "startup")]
+    public void PresetToRestore_OnlyWhenTheUserAskedForIt(bool lockEnabled, bool startupPreset, string? expected)
+    {
+        var current = new Preset { Name = "current" };
+        var startup = new Preset { Name = "startup" };
+        var config = new AppConfig
+        {
+            Presets = [current, startup],
+            Settings = new AppSettings
+            {
+                TaskbarEnabled = true,
+                LockEnabled = lockEnabled,
+                CurrentPresetId = current.Id,
+                StartupPresetId = startupPreset ? startup.Id : null,
+            },
+        };
+
+        Assert.Equal(expected, StartupSequence.PresetToRestore(config)?.Name);
+    }
 }

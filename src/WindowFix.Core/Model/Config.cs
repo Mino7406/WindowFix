@@ -61,12 +61,32 @@ public static class ThemeResolver
     };
 }
 
-[System.Text.Json.Serialization.JsonConverter(typeof(System.Text.Json.Serialization.JsonStringEnumConverter<TaskbarStyle>))]
+[System.Text.Json.Serialization.JsonConverter(typeof(TaskbarStyleConverter))]
 public enum TaskbarStyle
 {
     /// <summary>Windows' own background.</summary>
     Normal,
     Opaque, Clear, Blur, Acrylic,
+}
+
+/// <summary>
+/// By name. A style this version doesn't know (saved by a later one) becomes the default: an error would make the whole
+/// config count as corrupt and lose the user's layouts.
+/// </summary>
+internal sealed class TaskbarStyleConverter : System.Text.Json.Serialization.JsonConverter<TaskbarStyle>
+{
+    public override bool HandleNull => true;
+
+    public override TaskbarStyle Read(ref System.Text.Json.Utf8JsonReader reader, Type type, System.Text.Json.JsonSerializerOptions options)
+    {
+        if (reader.TokenType == System.Text.Json.JsonTokenType.String &&
+            Enum.TryParse<TaskbarStyle>(reader.GetString(), ignoreCase: true, out var style) && Enum.IsDefined(style)) return style;
+        reader.Skip();
+        return new TaskbarLook().Style;
+    }
+
+    public override void Write(System.Text.Json.Utf8JsonWriter writer, TaskbarStyle value, System.Text.Json.JsonSerializerOptions options) =>
+        writer.WriteStringValue(value.ToString());
 }
 
 /// <summary>Situations with their own taskbar look. <see cref="Desktop"/> is the base when none of the others applies.</summary>
@@ -144,6 +164,15 @@ public sealed class AppSettings
     /// <summary>"투명 작업표시줄 켜기". Keeps WindowFix running in the background, like the lock does.</summary>
     public bool TaskbarEnabled { get; set; }
     public TaskbarLooks TaskbarLooks { get; set; } = new();
+    /// <summary>
+    /// It switched itself off because it did not work. Saved, because WindowFix may end right then, before anyone saw why.
+    /// </summary>
+    public bool TaskbarFailed { get; set; }
+
+    /// <summary>The user's choice; it also ends the message about the last failure.</summary>
+    public void SwitchTaskbar(bool on) => (TaskbarEnabled, TaskbarFailed) = (on, false);
+
+    public void TaskbarGaveUp() => (TaskbarEnabled, TaskbarFailed) = (false, true);
 }
 
 public sealed class AppConfig

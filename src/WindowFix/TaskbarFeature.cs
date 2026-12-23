@@ -62,7 +62,8 @@ public sealed class TaskbarFeature : IDisposable
         get
         {
             bool solidGlass = IsEnabled && !TaskbarTheme.TransparencyEnabled() && Enum.GetValues<TaskbarState>().Any(ShowsGlass);
-            return NoticeFor(IsSupported ? LastResult : TaskbarResult.Unsupported, solidGlass);
+            var last = LastResult ?? (_settings().TaskbarFailed ? TaskbarResult.Failed : null); // maybe from an earlier run
+            return NoticeFor(IsSupported ? last : TaskbarResult.Unsupported, solidGlass);
         }
     }
 
@@ -93,7 +94,7 @@ public sealed class TaskbarFeature : IDisposable
 
     public void SetEnabled(bool on)
     {
-        _settings().TaskbarEnabled = on;
+        _settings().SwitchTaskbar(on);
         LastResult = null;
         if (on) Apply(); else Restore();
         _save();
@@ -185,7 +186,7 @@ public sealed class TaskbarFeature : IDisposable
         LastResult = result;
         if (result is TaskbarResult.Failed or TaskbarResult.Unsupported)
         {
-            s.TaskbarEnabled = false;
+            if (result == TaskbarResult.Failed) s.TaskbarGaveUp(); else s.SwitchTaskbar(false);
             Restore(); // off means the original look, also when only some of the taskbars were changed
             _save();
             Changed?.Invoke();

@@ -29,6 +29,7 @@ internal sealed class WindowsTaskbarSensor(Action<string>? log = null) : ITaskba
     private readonly ReadingFilter _filter = new();
     // Guarded by _gate.
     private (TaskbarWatch What, nint Taskbar) _asked;
+    private int _changes; // of _asked: stopping and asking for the same again at once must still report again
     private bool _running;
     private bool _disposed;
 
@@ -41,6 +42,7 @@ internal sealed class WindowsTaskbarSensor(Action<string>? log = null) : ITaskba
             var asked = what == TaskbarWatch.None || _disposed ? default : (what, taskbar);
             if (asked == _asked) return;
             _asked = asked;
+            _changes++;
             if (_running)
             {
                 _wake.Set();
@@ -66,25 +68,27 @@ internal sealed class WindowsTaskbarSensor(Action<string>? log = null) : ITaskba
         Session? session = null;
         try
         {
-            (TaskbarWatch What, nint Taskbar) active = default;
+            int seen = 0;
             var pacer = new ReadPacer(GapMs);
             while (true)
             {
                 (TaskbarWatch What, nint Taskbar) asked;
+                int changes;
                 lock (_gate)
                 {
                     asked = _asked;
+                    changes = _changes;
                     if (asked == default)
                     {
                         _running = false; // from here on Watch starts a new thread
                         return;
                     }
                 }
-                if (asked != active)
+                if (changes != seen)
                 {
                     session?.Dispose();
                     session = new Session(asked.What, asked.Taskbar);
-                    active = asked;
+                    seen = changes;
                     _filter.Repeat(); // report once even if nothing changed
                     pacer.Event(Environment.TickCount64);
                 }

@@ -20,6 +20,17 @@ public sealed class StartupSequence(PresetApplier applier, IClock clock, Func<Ti
     /// only an app still missing after this is started by WindowFix, so it isn't launched twice.</summary>
     public static readonly TimeSpan LaunchGrace = TimeSpan.FromSeconds(15);
 
+    /// <summary>
+    /// The layout to put back at boot. None when neither the lock nor a startup layout is on: then WindowFix was started
+    /// for something else (the transparent taskbar) and must leave the windows alone.
+    /// </summary>
+    public static Preset? PresetToRestore(AppConfig config)
+    {
+        var s = config.Settings;
+        if (!s.LockEnabled && s.StartupPresetId is null) return null;
+        return config.Presets.FirstOrDefault(p => p.Id == (s.StartupPresetId ?? s.CurrentPresetId));
+    }
+
     public async Task<ApplyReport> RunAsync(Preset p, CancellationToken ct)
     {
         var start = clock.UtcNow;
