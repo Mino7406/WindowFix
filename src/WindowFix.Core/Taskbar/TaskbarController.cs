@@ -29,10 +29,6 @@ public sealed class TaskbarController : ITaskbarController
     private const int MaxRestarts = 3;
     private static readonly TimeSpan RestartWindow = TimeSpan.FromSeconds(60);
 
-    /// <summary>The taskbar of a monitor that was just plugged in exists a moment before the DLL knows it.</summary>
-    private const int MaxMissingRetries = 5;
-    private static readonly TimeSpan MissingRetryDelay = TimeSpan.FromSeconds(1);
-
     private sealed class Job(bool restores)
     {
         /// <summary>true = put the original taskbar back, false = apply what is wanted when the job gets to it.</summary>
@@ -70,7 +66,6 @@ public sealed class TaskbarController : ITaskbarController
     private bool _showing;               // the last apply worked, so the two fields below are what the taskbars show
     private TaskbarAppearance _everywhere;
     private readonly Dictionary<nint, TaskbarAppearance> _single = [];
-    private int _missingRetries;
 
     /// <param name="log">Gets one line per problem, from a background thread.</param>
     public TaskbarController(ITaskbarEngine engine, ITaskbarSensor sensor, IClock clock, Func<TimeSpan, Task> delay, Action<string>? log = null)
@@ -463,25 +458,16 @@ public sealed class TaskbarController : ITaskbarController
             _single.Clear(); // the DLL forgets single looks too
         }
 
-        bool missing = false;
         foreach (var (taskbar, look) in target.Single)
         {
             if (look == _single.GetValueOrDefault(taskbar, _everywhere)) continue;
             int hr = _engine.ApplyTo(taskbar, look);
-            if (hr == NoSuchTaskbar) missing = true;
+            if (hr == NoSuchTaskbar) _single.Remove(taskbar); // its monitor was just unplugged; the next reading leaves it out
             else if (hr < 0) return hr;
             else _single[taskbar] = look;
         }
 
-        if (!missing) _missingRetries = 0;
-        else if (_missingRetries++ < MaxMissingRetries) _ = CompareLaterAsync();
         return 0;
-    }
-
-    private async Task CompareLaterAsync()
-    {
-        await _delay(MissingRetryDelay).ConfigureAwait(false);
-        lock (_gate) CompareSoon();
     }
 
     /// <summary>Situations are an extra: a problem with watching them must not stop the taskbar from being changed.</summary>

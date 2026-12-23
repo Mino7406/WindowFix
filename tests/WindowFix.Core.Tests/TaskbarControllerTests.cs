@@ -663,31 +663,39 @@ public sealed class TaskbarControllerTests : IDisposable
     }
 
     [Fact]
-    public async Task Situation_TaskbarNotReadyInTheDll_IsRetriedAFewTimes()
+    public async Task Situation_TaskbarIsGone_IsSkippedWithoutATimer()
     {
         await ApplySituations();
-        int tries = 0;
-        _engine.OnApplyTo = (_, _) => ++tries < 3 ? FakeTaskbarEngine.NotFound : FakeTaskbarEngine.Ok; // monitor just plugged in
-
-        _sensor.Raise((Main, Nothing), (Second, Nothing), (300, Visible));
-
-        WaitForCalls("ApplyTo 300 5", "ApplyTo 300 5", "ApplyTo 300 5");
-        AssertStaysAt("ApplyTo 300 5", "ApplyTo 300 5", "ApplyTo 300 5");
-        Assert.Empty(_completed);
-    }
-
-    [Fact]
-    public async Task Situation_TaskbarIsGone_StopsRetryingAndTheOthersStillWork()
-    {
-        await ApplySituations();
-        _engine.OnApplyTo = (taskbar, _) => taskbar == 300 ? FakeTaskbarEngine.NotFound : FakeTaskbarEngine.Ok;
+        bool timer = false;
+        _onDelay = () => { timer = true; return Task.CompletedTask; };
+        _engine.OnApplyTo = (taskbar, _) => taskbar == 300 ? FakeTaskbarEngine.NotFound : FakeTaskbarEngine.Ok; // monitor just unplugged
 
         _sensor.Raise((300, Visible), (Main, Visible), (Second, Nothing));
 
-        Assert.True(SpinWait.SpinUntil(() => _engine.Calls.Contains("ApplyTo 100 5"), Safety));
-        Thread.Sleep(100);
-        Assert.InRange(_engine.Calls.Count(c => c == "ApplyTo 300 5"), 2, 10);
-        Assert.Empty(_completed);
+        WaitForCalls("ApplyTo 300 5", "ApplyTo 100 5"); // the others still change
+        AssertStaysAt("ApplyTo 300 5", "ApplyTo 100 5");
+        Assert.Empty(_completed); // not a failure: the switch must stay on
+        Assert.False(timer);
+
+        _engine.OnApplyTo = (_, _) => FakeTaskbarEngine.Ok; // a skipped taskbar does not count as done
+        _sensor.Raise((300, Visible), (Main, Visible), (Second, Visible));
+        WaitForCalls("ApplyTo 300 5", "ApplyTo 100 5", "ApplyTo 300 5", "ApplyTo 200 5");
+    }
+
+    [Fact]
+    public async Task Situation_SkippedTaskbar_ForgetsItsOldLook()
+    {
+        await ApplySituations();
+        _sensor.Raise((Main, Nothing), (Second, Visible));
+        WaitForCalls("ApplyTo 200 5");
+        _engine.OnApplyTo = (_, _) => FakeTaskbarEngine.NotFound;
+        _sensor.Raise((Main, Nothing), (Second, Maximized));
+        WaitForCalls("ApplyTo 200 5", "ApplyTo 200 6");
+
+        _engine.OnApplyTo = (_, _) => FakeTaskbarEngine.Ok;
+        _sensor.Raise((Main, Nothing), (Second, Visible));
+
+        WaitForCalls("ApplyTo 200 5", "ApplyTo 200 6", "ApplyTo 200 5");
     }
 
     [Fact]
