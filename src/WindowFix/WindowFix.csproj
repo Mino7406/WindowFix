@@ -23,6 +23,8 @@
     <PublishSingleFile>true</PublishSingleFile>
     <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
     <EnableCompressionInSingleFile>true</EnableCompressionInSingleFile>
+    <!-- .NET's own texts (error messages, text box menu) in Korean and English only; 12 more languages were 5.6 MB of the exe. -->
+    <SatelliteResourceLanguages>ko</SatelliteResourceLanguages>
   </PropertyGroup>
 
   <ItemGroup>
