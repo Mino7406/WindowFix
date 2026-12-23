@@ -23,7 +23,8 @@
     <PublishSingleFile>true</PublishSingleFile>
     <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
     <!-- Off: a compressed exe is unpacked into memory on every start. Without it the app in the background needs 39.5 MB
-         instead of 96 and starts in 0.60 s instead of 0.77; the exe is 157 MB instead of 70. -->
+         instead of 96. Start: 0.60 s instead of 0.77 when the exe is still cached, but 1.31 s instead of 1.03 when it is
+         read from disk. The exe is 157 MB instead of 70. -->
     <EnableCompressionInSingleFile>false</EnableCompressionInSingleFile>
     <!-- .NET's own texts (error messages, text box menu) in Korean and English only; 12 more languages were 5.6 MB of the exe. -->
     <SatelliteResourceLanguages>ko</SatelliteResourceLanguages>
