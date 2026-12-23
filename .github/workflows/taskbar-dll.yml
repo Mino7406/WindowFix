@@ -60,7 +60,7 @@ jobs:
           $dumpbin = & $vswhere -latest -products * -find 'VC\Tools\MSVC\**\bin\Hostx64\x64\dumpbin.exe' | Select-Object -Last 1
           $exports = & $dumpbin /nologo /exports out/WindowFixTaskbar.dll
           $exports
-          foreach ($name in 'WfTaskbar_GetVersion', 'WfTaskbar_Attach', 'WfTaskbar_Apply', 'WfTaskbar_Restore') {
+          foreach ($name in 'WfTaskbar_GetVersion', 'WfTaskbar_Attach', 'WfTaskbar_Apply', 'WfTaskbar_ApplyTo', 'WfTaskbar_Restore') {
             if (-not ($exports -cmatch "\s$name(\s|$)")) { throw "missing export: $name" }
           }
           # WindowFix loads the DLL with LOAD_LIBRARY_SEARCH_SYSTEM32, so nothing outside System32 may be needed. The C++
@@ -138,28 +138,48 @@ jobs:
     runs-on: windows-2025
     timeout-minutes: 10
     continue-on-error: true
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [plain, effects]
     outputs:
-      result: ${{ steps.test.outputs.result }}
+      plain: ${{ steps.test.outputs.plain }}
+      effects: ${{ steps.test.outputs.effects }}
     steps:
       - uses: actions/download-artifact@v8
         with:
           name: build-output
           path: out
+      # These machines draw without a graphics card, and Windows then leaves out blur and acrylic unless told otherwise.
+      - name: Turn on transparency effects
+        if: matrix.mode == 'effects'
+        run: |
+          Set-ItemProperty HKCU:/Software/Microsoft/Windows/CurrentVersion/Themes/Personalize EnableTransparency 1 -Type DWord
+          if (-not (Test-Path HKLM:/SOFTWARE/Microsoft/Windows/Dwm)) { New-Item HKLM:/SOFTWARE/Microsoft/Windows/Dwm | Out-Null }
+          Set-ItemProperty HKLM:/SOFTWARE/Microsoft/Windows/Dwm ForceEffectMode 2 -Type DWord
+          $before = (Get-Process dwm).Id
+          Stop-Process -Name dwm -Force
+          foreach ($i in 1..40) { Start-Sleep -Milliseconds 250; if (Get-Process dwm -ErrorAction Ignore | Where-Object Id -notin $before) { break } }
+          Stop-Process -Name explorer -Force
+          foreach ($i in 1..40) { Start-Sleep -Milliseconds 250; if (Get-Process explorer -ErrorAction Ignore) { break } }
+          if (-not (Get-Process explorer -ErrorAction Ignore)) { Start-Process explorer.exe }
+          Get-Process dwm, explorer | Format-Table Id, Name, StartTime
       - id: test
         name: Real Explorer
         run: |
-          out/explorer_tests.exe | Tee-Object -Variable log
+          $options = if ('${{ matrix.mode }}' -eq 'effects') { @('--effects') } else { @() }
+          out/explorer_tests.exe @options | Tee-Object -Variable log
           $code = $LASTEXITCODE
           $result = switch ($code) { 0 { 'passed' } 2 { 'not-tested' } default { 'failed' } }
-          "result=$result" >> $env:GITHUB_OUTPUT
-          $title = switch ($result) { 'passed' { 'Real Explorer: passed' } 'not-tested' { 'Real Explorer: NOT TESTED' } default { 'Real Explorer: FAILED' } }
+          "${{ matrix.mode }}=$result" >> $env:GITHUB_OUTPUT
+          $title = 'Real Explorer (${{ matrix.mode }}): ' + $(switch ($result) { 'passed' { 'passed' } 'not-tested' { 'NOT TESTED' } default { 'FAILED' } })
           (@("### $title (build $([Environment]::OSVersion.Version.Build))", '```') + $log + '```') >> $env:GITHUB_STEP_SUMMARY
           if ($result -ne 'passed') { "::warning title=$title::see the job log and the explorer-screenshots artifact" }
           exit $code
       - uses: actions/upload-artifact@v7
         if: always()
         with:
-          name: explorer-screenshots
+          name: explorer-screenshots-${{ matrix.mode }}
           path: out/screenshots/*.png
           if-no-files-found: warn
 
@@ -170,9 +190,12 @@ jobs:
     steps:
       - name: Real Explorer must not have failed
         run: |
-          $result = '${{ needs.explorer.outputs.result }}'
-          if ($result -notin 'passed', 'not-tested') { throw "the test in the real Explorer did not pass: '$result'" }
-          "Real Explorer: $result" | Tee-Object -Append $env:GITHUB_STEP_SUMMARY
+          $results = [ordered]@{ plain = '${{ needs.explorer.outputs.plain }}'; effects = '${{ needs.explorer.outputs.effects }}' }
+          foreach ($mode in $results.Keys) {
+            $result = $results[$mode]
+            if ($result -notin 'passed', 'not-tested') { throw "the test in the real Explorer ($mode) did not pass: '$result'" }
+            "Real Explorer ($mode): $result" | Tee-Object -Append $env:GITHUB_STEP_SUMMARY
+          }
       - uses: actions/download-artifact@v8
         with:
           name: build-output

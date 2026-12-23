@@ -12,6 +12,7 @@ namespace helpers
 {
     inline constexpr HRESULT kNotReady = HRESULT_FROM_WIN32(ERROR_NOT_READY);
     inline constexpr HRESULT kTimedOut = HRESULT_FROM_WIN32(WAIT_TIMEOUT);
+    inline constexpr HRESULT kNotFound = HRESULT_FROM_WIN32(ERROR_NOT_FOUND);
     inline constexpr HRESULT kOtherVersion = HRESULT_FROM_WIN32(ERROR_PRODUCT_VERSION);
 
     inline std::wstring ExeFolder()
@@ -29,13 +30,14 @@ namespace helpers
         return path;
     }
 
-    // The four exports, looked up by their plain names just like P/Invoke does.
+    // The five exports, looked up by their plain names just like P/Invoke does.
     struct Dll
     {
         HMODULE module;
         decltype(&WfTaskbar_GetVersion) GetVersion;
         decltype(&WfTaskbar_Attach) Attach;
         decltype(&WfTaskbar_Apply) Apply;
+        decltype(&WfTaskbar_ApplyTo) ApplyTo;
         decltype(&WfTaskbar_Restore) Restore;
 
         explicit Dll(const std::wstring& path = ExeFolder() + L"WindowFixTaskbar.dll")
@@ -46,6 +48,7 @@ namespace helpers
             Find(GetVersion, "WfTaskbar_GetVersion");
             Find(Attach, "WfTaskbar_Attach");
             Find(Apply, "WfTaskbar_Apply");
+            Find(ApplyTo, "WfTaskbar_ApplyTo");
             Find(Restore, "WfTaskbar_Restore");
         }
 
@@ -192,7 +195,7 @@ namespace helpers
             WaitReady("attach and apply");
         }
 
-        // Once another host has attached: this one calls Restore too late, then Apply too late.
+        // Once another host has attached: this one calls Restore too late, then Apply and ApplyTo too late.
         // Fails unless the call says S_FALSE, "ignored, you are not the current host".
         void RestoreTooLate()
         {
@@ -239,6 +242,8 @@ namespace helpers
         SetEvent(ready);
         WaitForSingleObject(next, INFINITE);
         if (const HRESULT result = dll.Apply(&look); result != S_FALSE)
+            return result;
+        if (const HRESULT result = dll.ApplyTo(static_cast<HWND>(handle(0)), &look); result != S_FALSE)
             return result;
         SetEvent(ready);
         Sleep(INFINITE);

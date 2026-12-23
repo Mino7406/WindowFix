@@ -45,6 +45,11 @@ HRESULT __stdcall WfTaskbar_Apply(const WfTaskbarAppearance* appearance)
     return Guarded([&] { return client.Apply(*appearance); });
 }
 
+HRESULT __stdcall WfTaskbar_ApplyTo(HWND, const WfTaskbarAppearance*)
+{
+    return E_NOTIMPL;
+}
+
 HRESULT __stdcall WfTaskbar_Restore()
 {
     return Guarded([] { return client.Restore(); });

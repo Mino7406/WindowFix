@@ -1,6 +1,7 @@
 // Tests that need neither Explorer nor XAML: argument checks, the channel and the host watch.
 #include "brush_plan.h"
 #include "helpers.h"
+#include "looks.h"
 #include "protocol.h"
 #include "server.h"
 
@@ -38,6 +39,8 @@ namespace
         std::mutex lock;
         wf::ServerState state = wf::ServerState::Ready;
         std::vector<WfTaskbarAppearance> applied;
+        HWND known = nullptr; // the only window that counts as a taskbar
+        std::vector<WfTaskbarAppearance> appliedToKnown;
         int restores = 0;
 
         wf::ServerState State() override
@@ -49,6 +52,14 @@ namespace
         {
             std::scoped_lock hold(lock);
             applied.push_back(look);
+        }
+        wf::Reply ApplyTo(HWND taskbar, const WfTaskbarAppearance& look) override
+        {
+            std::scoped_lock hold(lock);
+            if (taskbar != known)
+                return wf::Reply::NoSuchTaskbar;
+            appliedToKnown.push_back(look);
+            return wf::Reply::Done;
         }
         void Restore() override
         {
@@ -71,6 +82,8 @@ namespace
             std::scoped_lock hold(lock);
             state = newState;
             applied.clear();
+            known = nullptr;
+            appliedToKnown.clear();
             restores = 0;
         }
     };
@@ -135,11 +148,11 @@ TEST(Appearance_Is16Bytes)
     CHECK_EQ(16u, sizeof(WfTaskbarAppearance));
 }
 
-TEST(GetVersion_ReturnsOne)
+TEST(GetVersion_IsTheOneOfTheHeader)
 {
     uint32_t version = 0;
     CHECK_EQ(S_OK, Dll::Get().GetVersion(&version));
-    CHECK_EQ(1u, version);
+    CHECK_EQ(WF_TASKBAR_API_VERSION, version);
 }
 
 TEST(GetVersion_Null_IsInvalid)
@@ -173,8 +186,20 @@ TEST(Apply_WrongSize_IsInvalid)
 
 TEST(Apply_UnknownStyle_IsInvalid)
 {
-    const WfTaskbarAppearance look = Look(2, 0, false);
+    const WfTaskbarAppearance look = Look(WfTaskbarStyle_Normal + 1, 0, false);
     CHECK_EQ(E_INVALIDARG, Dll::Get().Apply(&look));
+}
+
+TEST(ApplyTo_InvalidArguments)
+{
+    WfTaskbarAppearance look = Look(WfTaskbarStyle_Clear, 0, false);
+    CHECK_EQ(E_INVALIDARG, Dll::Get().ApplyTo(nullptr, &look));
+    CHECK_EQ(E_INVALIDARG, Dll::Get().ApplyTo(GetDesktopWindow(), nullptr));
+    look.style = WfTaskbarStyle_Normal + 1;
+    CHECK_EQ(E_INVALIDARG, Dll::Get().ApplyTo(GetDesktopWindow(), &look));
+    look = Look(WfTaskbarStyle_Clear, 0, false);
+    look.size = 12;
+    CHECK_EQ(E_INVALIDARG, Dll::Get().ApplyTo(GetDesktopWindow(), &look));
 }
 
 TEST(BeforeAttach_ApplyAndRestore_AreNotReady)
@@ -185,6 +210,7 @@ TEST(BeforeAttach_ApplyAndRestore_AreNotReady)
     Dll dll(copy);
     const WfTaskbarAppearance look = Look(WfTaskbarStyle_Clear, 0, false);
     CHECK_EQ(kNotReady, dll.Apply(&look));
+    CHECK_EQ(kNotReady, dll.ApplyTo(GetDesktopWindow(), &look));
     CHECK_EQ(kNotReady, dll.Restore());
 }
 
@@ -207,6 +233,113 @@ TEST(Brushes_Glass_IsAcrylic)
 {
     CHECK(wf::PlanBrush(wf::Part::Background, Look(WfTaskbarStyle_Glass, 0x80102030, false)) ==
           (wf::BrushPlan{wf::BrushKind::Acrylic, 0x80102030}));
+}
+
+TEST(Brushes_Blur_IsNotAcrylic)
+{
+    CHECK(wf::PlanBrush(wf::Part::Background, Look(WfTaskbarStyle_Blur, 0x80102030, false)) ==
+          (wf::BrushPlan{wf::BrushKind::Blur, 0x80102030}));
+}
+
+TEST(Brushes_Normal_KeepsWindowsFillButStillHidesTheTopLine)
+{
+    CHECK(wf::PlanBrush(wf::Part::Background, Look(WfTaskbarStyle_Normal, 0x80102030, true)) == wf::BrushPlan{});
+    CHECK(wf::PlanBrush(wf::Part::TopLine, Look(WfTaskbarStyle_Normal, 0x80102030, true)) ==
+          (wf::BrushPlan{wf::BrushKind::Solid, 0}));
+    CHECK(wf::PlanBrush(wf::Part::TopLine, Look(WfTaskbarStyle_Normal, 0x80102030, false)) == wf::BrushPlan{});
+}
+
+namespace
+{
+    // Real windows, because closed ones are forgotten.
+    struct TwoTaskbars
+    {
+        HWND a = CreatePlainWindow(kPlainClass, DefWindowProcW);
+        HWND b = CreatePlainWindow(kPlainClass, DefWindowProcW);
+        ~TwoTaskbars()
+        {
+            DestroyWindow(a);
+            DestroyWindow(b);
+        }
+    };
+
+    uint32_t TintFor(const wf::Looks& looks, HWND taskbar)
+    {
+        const auto look = looks.For(taskbar);
+        return look ? look->tintArgb : 0xDEAD;
+    }
+
+    const WfTaskbarAppearance kOne = Look(WfTaskbarStyle_Clear, 1, true);
+    const WfTaskbarAppearance kTwo = Look(WfTaskbarStyle_Clear, 2, true);
+}
+
+TEST(Looks_StartWithTheOriginalEverywhere)
+{
+    const TwoTaskbars taskbars;
+    wf::Looks looks;
+    CHECK(!looks.For(taskbars.a).has_value());
+    CHECK(!looks.SetAll(std::nullopt));
+}
+
+TEST(Looks_OneTaskbarCanDiffer)
+{
+    const TwoTaskbars taskbars;
+    wf::Looks looks;
+    CHECK(looks.SetAll(kOne));
+    CHECK(looks.SetOne(taskbars.a, kTwo));
+    CHECK_EQ(2u, TintFor(looks, taskbars.a));
+    CHECK_EQ(1u, TintFor(looks, taskbars.b));
+    CHECK(looks.SetAll(kOne)); // the same as before, but it sets every taskbar again
+    CHECK_EQ(1u, TintFor(looks, taskbars.a));
+}
+
+TEST(Looks_OneTaskbarCanHaveOneWhileTheOthersAreOriginal)
+{
+    const TwoTaskbars taskbars;
+    wf::Looks looks;
+    CHECK(looks.SetOne(taskbars.a, kTwo));
+    CHECK_EQ(2u, TintFor(looks, taskbars.a));
+    CHECK(!looks.For(taskbars.b).has_value());
+    CHECK(looks.SetAll(std::nullopt));
+    CHECK(!looks.For(taskbars.a).has_value());
+}
+
+TEST(Looks_TheSameAgain_IsNoChange)
+{
+    const TwoTaskbars taskbars;
+    wf::Looks looks;
+    CHECK(looks.SetAll(kOne));
+    CHECK(!looks.SetAll(kOne));
+    CHECK(!looks.SetOne(taskbars.a, kOne));
+    CHECK(looks.SetOne(taskbars.a, kTwo));
+    CHECK(!looks.SetOne(taskbars.a, kTwo));
+    CHECK(looks.SetOne(taskbars.a, kOne)); // back to what the others have
+    CHECK(!looks.SetOne(taskbars.a, kOne));
+    CHECK(!looks.SetAll(kOne));
+}
+
+TEST(Looks_EveryDetailCounts_ButNotTheTintOfNormal)
+{
+    wf::Looks looks;
+    CHECK(looks.SetAll(Look(WfTaskbarStyle_Clear, 1, true)));
+    CHECK(looks.SetAll(Look(WfTaskbarStyle_Blur, 1, true)));
+    CHECK(looks.SetAll(Look(WfTaskbarStyle_Blur, 1, false)));
+    CHECK(looks.SetAll(Look(WfTaskbarStyle_Blur, 2, false)));
+    CHECK(looks.SetAll(Look(WfTaskbarStyle_Normal, 2, false)));
+    CHECK(!looks.SetAll(Look(WfTaskbarStyle_Normal, 3, false)));
+    CHECK(looks.SetAll(Look(WfTaskbarStyle_Normal, 3, true)));
+}
+
+TEST(Looks_ClosedTaskbarsAreForgotten)
+{
+    const TwoTaskbars taskbars;
+    const HWND closed = CreatePlainWindow(kPlainClass, DefWindowProcW);
+    wf::Looks looks;
+    CHECK(looks.SetAll(kOne));
+    CHECK(looks.SetOne(closed, kTwo));
+    DestroyWindow(closed);
+    CHECK(looks.SetOne(taskbars.a, kTwo));
+    CHECK_EQ(1u, TintFor(looks, closed)); // Windows may use the handle again
 }
 
 TEST(Brushes_TopLine_HidesOnlyWhenAsked)
@@ -300,6 +433,32 @@ TEST(Attached_ApplyAndRestore_ReachTheTaskbar)
     CHECK_EQ(1, server.sink.Restores());
 }
 
+TEST(ApplyTo_ReachesOnlyThatTaskbar)
+{
+    Server& server = Server::Get();
+    server.sink.known = server.taskbar;
+    CHECK_EQ(S_OK, Dll::Get().Attach(server.taskbar, GetCurrentProcessId(), 3000));
+    const WfTaskbarAppearance look = Look(WfTaskbarStyle_Normal, 0x89ABCDEF, true);
+    CHECK_EQ(S_OK, Dll::Get().ApplyTo(server.taskbar, &look));
+    CHECK_EQ(0u, server.sink.Applies());
+    CHECK_EQ(size_t{1}, server.sink.appliedToKnown.size());
+    const WfTaskbarAppearance got = server.sink.appliedToKnown[0];
+    CHECK_EQ(16u, got.size);
+    CHECK_EQ(3u, got.style);
+    CHECK_EQ(0x89ABCDEFu, got.tintArgb);
+    CHECK_EQ(1u, got.hideTopLine);
+}
+
+TEST(ApplyTo_NotATaskbar_IsNotFound)
+{
+    Server& server = Server::Get();
+    server.sink.known = server.taskbar;
+    CHECK_EQ(S_OK, Dll::Get().Attach(server.taskbar, GetCurrentProcessId(), 3000));
+    const WfTaskbarAppearance look = Look(WfTaskbarStyle_Clear, 1, false);
+    CHECK_EQ(kNotFound, Dll::Get().ApplyTo(server.window, &look));
+    CHECK_EQ(size_t{0}, server.sink.appliedToKnown.size());
+}
+
 TEST(Attach_Again_KeepsWorking)
 {
     Server& server = Server::Get();
@@ -343,8 +502,10 @@ TEST(HostWatch_OlderHostCallingLate_IsIgnored)
     CHECK_EQ(2u, server.sink.Applies());
     a.RestoreTooLate();
     CHECK_EQ(0, server.sink.Restores());
+    server.sink.known = server.taskbar;
     a.ApplyTooLate();
     CHECK_EQ(2u, server.sink.Applies());
+    CHECK_EQ(size_t{0}, server.sink.appliedToKnown.size());
     CHECK_EQ(2u, server.sink.applied[1].tintArgb);
 }
 

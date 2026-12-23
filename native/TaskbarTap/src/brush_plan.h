@@ -19,6 +19,7 @@ namespace wf
         Original, // leave Windows' own brush alone
         Solid,
         Acrylic,
+        Blur,
     };
 
     struct BrushPlan

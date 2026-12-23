@@ -71,6 +71,9 @@ namespace
         XamlRectangle shapes[3]{nullptr, nullptr, nullptr};
         Grid churn{nullptr};
         LRESULT guarded = 0;
+        Brush original{nullptr}; // set while the Fill is watched
+        LRESULT changes = 0;
+        LRESULT originalsShown = 0;
     };
 
     std::vector<weak_ref<XamlRectangle>> removedShapes; // of taskbars on the main UI thread
@@ -100,7 +103,8 @@ namespace
         if (auto acrylic = brush.try_as<AcrylicBrush>())
         {
             const auto alpha = static_cast<uint32_t>(std::lround(acrylic.TintOpacity() * 255));
-            return fake::Brush(fake::kAcrylic, (alpha << 24) | (Pack(acrylic.TintColor()) & 0xFFFFFF));
+            const auto luminosity = acrylic.TintLuminosityOpacity();
+            return fake::Brush(luminosity && luminosity.Value() == 0 ? fake::kBlur : fake::kAcrylic, (alpha << 24) | (Pack(acrylic.TintColor()) & 0xFFFFFF));
         }
         return fake::Brush(fake::kOther, 0);
     }
@@ -137,6 +141,23 @@ namespace
         }
         case fake::kGuardCount:
             return taskbar->guarded;
+        case fake::kWatchFill:
+            if (!taskbar->original)
+            {
+                taskbar->original = Solid(fake::kLightFill);
+                taskbar->shapes[0].RegisterPropertyChangedCallback(winrt::Windows::UI::Xaml::Shapes::Shape::FillProperty(),
+                    [taskbar](DependencyObject const& sender, DependencyProperty const&) {
+                        ++taskbar->changes;
+                        if (Describe(sender.as<winrt::Windows::UI::Xaml::Shapes::Shape>().Fill()) == Describe(taskbar->original))
+                            ++taskbar->originalsShown;
+                    });
+            }
+            taskbar->changes = taskbar->originalsShown = 0;
+            return 0;
+        case fake::kFillChanges:
+            return taskbar->changes;
+        case fake::kOriginalsShown:
+            return taskbar->originalsShown;
         case fake::kSetTheme:
             taskbar->root.RequestedTheme(w ? ElementTheme::Light : ElementTheme::Dark);
             return 0;
@@ -158,11 +179,15 @@ namespace
         }
     }
 
-    HWND CreateTaskbar(bool withFrame)
+    HWND CreateTaskbarWindow()
     {
-        const HWND window = CreateWindowExW(WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW, fake::kTaskbarClass, L"", WS_POPUP,
+        return CreateWindowExW(WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW, fake::kTaskbarClass, L"", WS_POPUP,
             GetSystemMetrics(SM_XVIRTUALSCREEN), GetSystemMetrics(SM_YVIRTUALSCREEN), 320, 8, nullptr, nullptr,
             GetModuleHandleW(nullptr), nullptr);
+    }
+
+    void FillTaskbar(HWND window, bool withFrame)
+    {
         auto taskbar = std::make_unique<Taskbar>();
         taskbar->source = DesktopWindowXamlSource();
         const auto native = taskbar->source.as<IDesktopWindowXamlSourceNative>();
@@ -192,6 +217,12 @@ namespace
 
         SetWindowLongPtrW(window, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(taskbar.release()));
         ShowWindow(window, SW_SHOWNOACTIVATE);
+    }
+
+    HWND CreateTaskbar(bool withFrame)
+    {
+        const HWND window = CreateTaskbarWindow();
+        FillTaskbar(window, withFrame);
         return window;
     }
 
@@ -233,6 +264,11 @@ namespace
         case fake::kAddTaskbar:
             if (w == 0)
                 CreateTaskbar(true);
+            else if (w == 2)
+                SetTimer(CreateTaskbarWindow(), 1, fake::kEmptyMs, [](HWND empty, UINT, UINT_PTR timer, DWORD) {
+                    KillTimer(empty, timer);
+                    FillTaskbar(empty, true);
+                });
             else
                 std::thread([] {
                     init_apartment(apartment_type::single_threaded);

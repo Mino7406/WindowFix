@@ -2,6 +2,7 @@
 //
 // This changes the desktop colour and the theme, and KILLS EXPLORER. It refuses to run anywhere but on a throw-away
 // GitHub-hosted machine. Exit code: 0 passed, 1 failed, 2 not tested (no XAML taskbar here), 3 refused.
+//   --effects    this machine was set up to show transparency effects, so blur and glass really have to blur
 #include "helpers.h"
 #include "injector.h"
 
@@ -9,7 +10,10 @@
 #include <psapi.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cstdlib>
+#include <fstream>
+#include <thread>
 #include <utility>
 
 namespace Gdiplus // its headers expect the min and max macros
@@ -173,6 +177,121 @@ namespace
         CHECK_EQ(S_OK, Dll::Get().Apply(&look));
     }
 
+    void ApplyTo(HWND taskbar, uint32_t style, uint32_t argb, bool hideTopLine = true)
+    {
+        const WfTaskbarAppearance look = Look(style, argb, hideTopLine);
+        CHECK_EQ(S_OK, Dll::Get().ApplyTo(taskbar, &look));
+    }
+
+    bool effects = false;
+
+    void PlainDesktop()
+    {
+        SystemParametersInfoW(SPI_SETDESKWALLPAPER, 0, const_cast<wchar_t*>(L""), SPIF_UPDATEINIFILE | SPIF_SENDCHANGE);
+        const INT part = COLOR_DESKTOP;
+        const COLORREF colour = RGB(0xFF, 0x00, 0xFF);
+        SetSysColors(1, &part, &colour);
+    }
+
+    // Black and white stripes, 32 pixels each: sharp when seen directly, an even grey when blurred.
+    void StripedDesktop()
+    {
+        const int width = GetSystemMetrics(SM_CXSCREEN), height = GetSystemMetrics(SM_CYSCREEN);
+        BITMAPINFOHEADER info{sizeof(info), width, height, 1, 32, BI_RGB, 0, 0, 0, 0, 0};
+        BITMAPFILEHEADER file{};
+        file.bfType = 0x4D42;
+        file.bfOffBits = sizeof(file) + sizeof(info);
+        file.bfSize = file.bfOffBits + width * height * 4;
+        std::vector<uint32_t> pixels(static_cast<size_t>(width) * height);
+        for (size_t i = 0; i < pixels.size(); ++i)
+            pixels[i] = (i % width / 32) % 2 ? 0xFFFFFFFF : 0xFF000000;
+        std::wstring path = ExeFolder() + L"stripes.bmp";
+        std::ofstream out(path.c_str(), std::ios::binary);
+        out.write(reinterpret_cast<const char*>(&file), sizeof(file));
+        out.write(reinterpret_cast<const char*>(&info), sizeof(info));
+        out.write(reinterpret_cast<const char*>(pixels.data()), static_cast<std::streamsize>(pixels.size() * 4));
+        out.close();
+        CHECK(SystemParametersInfoW(SPI_SETDESKWALLPAPER, 0, path.data(), SPIF_UPDATEINIFILE | SPIF_SENDCHANGE));
+    }
+
+    // How far the dark and the bright parts of the background are apart, 0 to 255.
+    int Spread(const Image& now)
+    {
+        std::vector<uint32_t> greens;
+        for (size_t at : background)
+            greens.push_back((now.pixels[at] >> 8) & 0xFF);
+        std::sort(greens.begin(), greens.end());
+        return greens.empty() ? 0 : static_cast<int>(greens[greens.size() * 95 / 100] - greens[greens.size() * 5 / 100]);
+    }
+
+    uint32_t Average(const Image& now)
+    {
+        uint64_t sum[3]{};
+        for (size_t at : background)
+            for (int i = 0; i < 3; ++i)
+                sum[i] += (now.pixels[at] >> (8 * i)) & 0xFF;
+        const uint64_t count = std::max<size_t>(background.size(), 1);
+        return static_cast<uint32_t>((sum[2] / count) << 16 | (sum[1] / count) << 8 | (sum[0] / count));
+    }
+
+    Image Shoot(const wchar_t* name)
+    {
+        const Image now = Capture(tray);
+        wchar_t numbered[80];
+        swprintf_s(numbered, L"%02d-%s", ++shot, name);
+        SavePng(now, numbered);
+        printf("       %ls: spread %d, average #%06X\n", numbered, Spread(now), Average(now));
+        ExplorerIsUnharmed();
+        return now;
+    }
+
+    // Reads a few background pixels as fast as the screen allows and counts how often they are not `colour`.
+    class Sampler
+    {
+    public:
+        explicit Sampler(uint32_t colour) : colour_(colour), reader_([this] { Read(); }) {}
+        ~Sampler() { Stop(); }
+        void Stop()
+        {
+            stop_ = true;
+            if (reader_.joinable())
+                reader_.join();
+        }
+        int frames = 0, others = 0;
+        uint32_t firstOther = 0;
+
+    private:
+        void Read()
+        {
+            RECT area{};
+            GetWindowRect(tray, &area);
+            const int width = area.right - area.left;
+            const int row = static_cast<int>(background[background.size() / 2]) / width;
+            const int column = static_cast<int>(background[background.size() / 2]) % width;
+            const HDC screen = GetDC(nullptr);
+            const HDC memory = CreateCompatibleDC(screen);
+            const HBITMAP bitmap = CreateCompatibleBitmap(screen, 1, 1);
+            const HGDIOBJ old = SelectObject(memory, bitmap);
+            while (!stop_)
+            {
+                BitBlt(memory, 0, 0, 1, 1, screen, area.left + column, area.top + row, SRCCOPY | CAPTUREBLT);
+                const COLORREF bgr = GetPixel(memory, 0, 0);
+                const uint32_t pixel = static_cast<uint32_t>(GetRValue(bgr) << 16 | GetGValue(bgr) << 8 | GetBValue(bgr));
+                ++frames;
+                if (!Near(pixel, colour_, 40) && others++ == 0)
+                    firstOther = pixel;
+            }
+            SelectObject(memory, old);
+            DeleteObject(bitmap);
+            DeleteDC(memory);
+            ReleaseDC(nullptr, screen);
+        }
+
+        uint32_t colour_;
+        std::atomic<bool> stop_ = false;
+        std::thread reader_;
+    };
+
     bool HasModule(DWORD pid, const wchar_t* name)
     {
         const Handle process(OpenProcess(PROCESS_QUERY_INFORMATION | PROCESS_VM_READ, FALSE, pid));
@@ -282,6 +401,107 @@ TEST(Glass_IsTinted)
     Expect(L"glass-dark", [&](uint32_t p, size_t at) { return !Near(p, kRed, 60) && !Near(p, original.pixels[at], 2); });
     CHECK_EQ(S_OK, Dll::Get().Restore());
     ExpectOriginal(L"restored-after-glass");
+}
+
+TEST(Blur_SmearsWhatIsBehind)
+{
+    StripedDesktop();
+    Apply(WfTaskbarStyle_Clear, 0);
+    CHECK(WaitUntil([] { return Spread(Capture(tray)) > 200; }, 10000));
+    Sleep(500);
+    Shoot(L"stripes-clear");
+
+    Apply(WfTaskbarStyle_Blur, 0);
+    WaitUntil([] { return Spread(Capture(tray)) < 60; }, 3000);
+    const int blurred = Spread(Shoot(L"stripes-blur"));
+    Apply(WfTaskbarStyle_Blur, 0x80FF0000);
+    Sleep(1000);
+    const Image red = Shoot(L"stripes-blur-red");
+    Apply(WfTaskbarStyle_Glass, 0x40000000);
+    WaitUntil([] { return Spread(Capture(tray)) < 60; }, 3000);
+    Sleep(1000);
+    const int glass = Spread(Shoot(L"stripes-glass"));
+
+    if (blurred > 200)
+        printf("       transparency effects are off here: blur is shown as its flat tint\n");
+    if (effects)
+    {
+        CHECK(glass < 60);
+        CHECK(blurred < 60);
+        CHECK(Share(red, [](uint32_t p, size_t) {
+            const int r = (p >> 16) & 0xFF, g = (p >> 8) & 0xFF, b = p & 0xFF;
+            return r > g + 60 && r > b + 60;
+        }) > 0.95);
+    }
+    else
+        CHECK(blurred > 200 || blurred < 60);
+    if (blurred > 200)
+        CHECK(Share(red, [](uint32_t p, size_t) { return Near(p, 0xFF7F7F, 16) || Near(p, 0x800000, 16); }) > 0.9);
+
+    CHECK_EQ(S_OK, Dll::Get().Restore());
+    PlainDesktop();
+    ExpectOriginal(L"plain-desktop-again");
+}
+
+TEST(Normal_IsWindowsBackgroundWithoutTheTopLine)
+{
+    Apply(WfTaskbarStyle_Clear, kGreen);
+    ExpectColour(L"before-normal", kGreen);
+    Apply(WfTaskbarStyle_Normal, kRed, true);
+    ExpectOriginal(L"normal");
+    // The line is the first row of pixels.
+    const int width = Capture(tray).width;
+    const auto lineIsThere = [&] {
+        const Image now = Capture(tray);
+        return Near(now.pixels[4], original.pixels[4], 4);
+    };
+    CHECK(!Near(original.pixels[4], original.pixels[4 + 4 * static_cast<size_t>(width)], 4)); // or this proves nothing
+    CHECK(WaitUntil([&] { return !lineIsThere(); }, 5000));
+    Apply(WfTaskbarStyle_Normal, kRed, false);
+    CHECK(WaitUntil(lineIsThere, 5000));
+    CHECK_EQ(S_OK, Dll::Get().Restore());
+    ExpectOriginal(L"normal-restored");
+}
+
+TEST(ApplyTo_ReachesTheRealTaskbar)
+{
+    Apply(WfTaskbarStyle_Clear, kBlue);
+    ExpectColour(L"apply-blue", kBlue);
+    ApplyTo(tray, WfTaskbarStyle_Clear, kGreen);
+    ExpectColour(L"apply-to-green", kGreen);
+    const WfTaskbarAppearance look = Look(WfTaskbarStyle_Clear, kRed, true);
+    CHECK_EQ(kNotFound, Dll::Get().ApplyTo(GetDesktopWindow(), &look));
+    CHECK_EQ(kNotFound, Dll::Get().ApplyTo(FindWindowW(L"Progman", nullptr), &look));
+    ExpectColour(L"others-not-found-still-green", kGreen);
+    Apply(WfTaskbarStyle_Clear, kBlue);
+    ExpectColour(L"apply-blue-again", kBlue);
+    ApplyTo(tray, WfTaskbarStyle_Normal, 0);
+    ExpectOriginal(L"apply-to-normal");
+    ApplyTo(tray, WfTaskbarStyle_Clear, kGreen);
+    ExpectColour(L"apply-to-green-again", kGreen);
+    CHECK_EQ(S_OK, Dll::Get().Restore());
+    ExpectOriginal(L"apply-to-restored");
+}
+
+TEST(ChangingTheLook_NeverShowsTheOriginal)
+{
+    ApplyTo(tray, WfTaskbarStyle_Clear, kGreen);
+    ExpectColour(L"before-changing", kGreen);
+    int changes = 0;
+    Sampler sampler(kGreen);
+    for (const ULONGLONG end = GetTickCount64() + 6000; GetTickCount64() < end; ++changes)
+    {
+        constexpr uint32_t kStyles[] = {WfTaskbarStyle_Glass, WfTaskbarStyle_Clear, WfTaskbarStyle_Blur, WfTaskbarStyle_Clear};
+        ApplyTo(tray, kStyles[changes % 4], kGreen);
+        Sleep(70);
+    }
+    sampler.Stop();
+    printf("       %d changes of style, %d looks at the screen, %d of them not green (first #%06X)\n", changes,
+        sampler.frames, sampler.others, sampler.firstOther);
+    CHECK(sampler.frames > 100);
+    CHECK_EQ(0, sampler.others);
+    CHECK_EQ(S_OK, Dll::Get().Restore());
+    ExpectOriginal(L"after-changing");
 }
 
 TEST(AttachAgain_KeepsWorking)
@@ -397,6 +617,7 @@ int wmain(int argc, wchar_t** argv)
     }
     if (argc == kHostArguments && std::wstring(argv[1]) == L"--host")
         return RunHost(argv + 2);
+    effects = argc > 1 && std::wstring(argv[1]) == L"--effects";
 
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     CreateDirectoryW((ExeFolder() + L"screenshots").c_str(), nullptr);
@@ -405,10 +626,7 @@ int wmain(int argc, wchar_t** argv)
     Gdiplus::GdiplusStartup(&gdiplus, &input, nullptr);
 
     // A plain desktop colour, so "transparent" has one right answer.
-    SystemParametersInfoW(SPI_SETDESKWALLPAPER, 0, const_cast<wchar_t*>(L""), SPIF_UPDATEINIFILE | SPIF_SENDCHANGE);
-    const INT part = COLOR_DESKTOP;
-    const COLORREF colour = RGB(0xFF, 0x00, 0xFF);
-    SetSysColors(1, &part, &colour);
+    PlainDesktop();
 
     std::string missing;
     if (!WaitForTaskbar(0, 60000))

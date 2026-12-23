@@ -3,6 +3,7 @@ EXPORTS
     WfTaskbar_GetVersion
     WfTaskbar_Attach
     WfTaskbar_Apply
+    WfTaskbar_ApplyTo
     WfTaskbar_Restore
     DllGetClassObject PRIVATE
     DllCanUnloadNow   PRIVATE

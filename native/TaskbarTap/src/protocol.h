@@ -36,6 +36,7 @@ namespace wf
         Done = 1,
         NotCurrentHost = 2, // another host has attached since; nothing was changed
         Failed = 3,
+        NoSuchTaskbar = 4,
     };
 
     constexpr LRESULT MakeHello(uint32_t version, ServerState state)

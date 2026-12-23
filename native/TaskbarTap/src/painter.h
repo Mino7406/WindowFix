@@ -24,6 +24,7 @@ namespace wf
         // Server thread. These only post work to the UI threads.
         ServerState State() override;
         void Apply(const WfTaskbarAppearance& look) override { Want(look); }
+        Reply ApplyTo(HWND, const WfTaskbarAppearance&) override { return Reply::Failed; }
         void Restore() override { Want(std::nullopt); }
 
         // UI thread that owns the element.

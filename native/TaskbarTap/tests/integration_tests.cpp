@@ -184,6 +184,12 @@ namespace
         CHECK_EQ(S_OK, Dll::Get().Apply(&look));
     }
 
+    void ApplyTo(const FakeTaskbar& taskbar, uint32_t style, uint32_t argb, bool hideTopLine)
+    {
+        const WfTaskbarAppearance look = Look(style, argb, hideTopLine);
+        CHECK_EQ(S_OK, Dll::Get().ApplyTo(taskbar.window, &look));
+    }
+
     int CountServers(DWORD pid)
     {
         int count = 0;
@@ -260,6 +266,210 @@ TEST(Glass_IsAcrylicWithTheTintAsFallback)
     taskbar.ExpectFill(fake::Brush(fake::kAcrylic, 0xC0FFFFFF));
     Apply(WfTaskbarStyle_Clear, 0, false);
     taskbar.ExpectFill(fake::Brush(fake::kSolid, 0));
+}
+
+TEST(Blur_IsAcrylicWithoutItsLuminosityLayer)
+{
+    FakeExplorer explorer;
+    const FakeTaskbar taskbar = explorer.First();
+    CHECK_EQ(S_OK, explorer.Attach());
+    Apply(WfTaskbarStyle_Blur, kTint, true);
+    taskbar.ExpectFill(fake::Brush(fake::kBlur, kTint));
+    taskbar.ExpectTopLine(fake::Brush(fake::kSolid, 0));
+    CHECK_EQ(static_cast<LRESULT>(kTint), taskbar.Ask(fake::kQueryFallback));
+    Apply(WfTaskbarStyle_Blur, 0, true);
+    taskbar.ExpectFill(fake::Brush(fake::kBlur, 0));
+    Apply(WfTaskbarStyle_Glass, kTint, true);
+    taskbar.ExpectFill(fake::Brush(fake::kAcrylic, kTint));
+}
+
+TEST(Normal_IsWindowsFillWithOrWithoutTheTopLine)
+{
+    FakeExplorer explorer;
+    const FakeTaskbar taskbar = explorer.First();
+    CHECK_EQ(S_OK, explorer.Attach());
+    Apply(WfTaskbarStyle_Normal, kTint, true);
+    taskbar.ExpectTopLine(fake::Brush(fake::kSolid, 0));
+    CHECK_EQ(kOriginalLight, taskbar.Fill());
+    Apply(WfTaskbarStyle_Clear, kTint, true);
+    taskbar.ExpectFill(fake::Brush(fake::kSolid, kTint));
+    Apply(WfTaskbarStyle_Normal, kTint, false);
+    taskbar.ExpectFill(kOriginalLight);
+    taskbar.ExpectTopLine(kOriginalTopLine);
+}
+
+TEST(ApplyTo_GivesEachTaskbarItsOwnLook)
+{
+    FakeExplorer explorer;
+    explorer.First();
+    PostMessageW(explorer.tray, fake::kAddTaskbar, 0, 0); // same UI thread, like the taskbars of a second monitor
+    explorer.WaitForTaskbars(2);
+    PostMessageW(explorer.tray, fake::kAddTaskbar, 1, 0); // UI thread of its own
+    const std::vector<FakeTaskbar> all = explorer.WaitForTaskbars(3);
+    CHECK_EQ(S_OK, explorer.Attach());
+    Apply(WfTaskbarStyle_Clear, 0x10000000, false);
+    ApplyTo(all[0], WfTaskbarStyle_Clear, 0x20000000, true);
+    ApplyTo(all[1], WfTaskbarStyle_Normal, 0, true);
+    all[0].ExpectFill(fake::Brush(fake::kSolid, 0x20000000));
+    all[0].ExpectTopLine(fake::Brush(fake::kSolid, 0));
+    all[1].ExpectTopLine(fake::Brush(fake::kSolid, 0));
+    all[1].ExpectFill(kOriginalLight);
+    all[2].ExpectFill(fake::Brush(fake::kSolid, 0x10000000));
+    CHECK_EQ(kOriginalTopLine, all[2].TopLine());
+
+    ApplyTo(all[2], WfTaskbarStyle_Blur, kTint, false);
+    all[2].ExpectFill(fake::Brush(fake::kBlur, kTint));
+    CHECK_EQ(fake::Brush(fake::kSolid, 0x20000000), all[0].Fill());
+
+    // The next Apply sets every taskbar again, even when it brings the same look as the one before.
+    Apply(WfTaskbarStyle_Clear, 0x10000000, false);
+    for (const FakeTaskbar& taskbar : all)
+    {
+        taskbar.ExpectFill(fake::Brush(fake::kSolid, 0x10000000));
+        taskbar.ExpectTopLine(kOriginalTopLine);
+    }
+}
+
+TEST(ApplyTo_NewTaskbarsGetTheLookForAll)
+{
+    FakeExplorer explorer;
+    const FakeTaskbar first = explorer.First();
+    CHECK_EQ(S_OK, explorer.Attach());
+    Apply(WfTaskbarStyle_Clear, 0x10000000, false);
+    ApplyTo(first, WfTaskbarStyle_Clear, 0x20000000, false);
+    PostMessageW(explorer.tray, fake::kAddTaskbar, 0, 0);
+    for (const FakeTaskbar& taskbar : explorer.WaitForTaskbars(2))
+        taskbar.ExpectFill(fake::Brush(fake::kSolid, taskbar.window == first.window ? 0x20000000 : 0x10000000));
+}
+
+TEST(ApplyTo_BeforeTheTaskbarIsDrawn_IsKept)
+{
+    FakeExplorer explorer;
+    const FakeTaskbar first = explorer.First();
+    CHECK_EQ(S_OK, explorer.Attach());
+    Apply(WfTaskbarStyle_Clear, 0x10000000, false);
+    PostMessageW(explorer.tray, fake::kAddTaskbar, 2, 0);
+    std::vector<FakeTaskbar> found;
+    CHECK(WaitUntil([&] { return (found = explorer.Taskbars()).size() == 2; }));
+    const FakeTaskbar second = found[0].window == first.window ? found[1] : found[0];
+    CHECK_EQ(0, second.Ask(fake::kIsLoaded));
+    ApplyTo(second, WfTaskbarStyle_Clear, 0x20000000, false);
+    explorer.WaitForTaskbars(2);
+    second.ExpectFill(fake::Brush(fake::kSolid, 0x20000000));
+    first.ExpectFill(fake::Brush(fake::kSolid, 0x10000000));
+}
+
+TEST(ApplyTo_NotATaskbar_IsNotFound)
+{
+    FakeExplorer explorer;
+    explorer.First();
+    PostMessageW(explorer.tray, fake::kAddTaskbar, 0, 0);
+    const std::vector<FakeTaskbar> both = explorer.WaitForTaskbars(2);
+    CHECK_EQ(S_OK, explorer.Attach());
+    Apply(WfTaskbarStyle_Clear, kTint, false);
+    const WfTaskbarAppearance look = Look(WfTaskbarStyle_Clear, 0x20000000, false);
+    CHECK_EQ(kNotFound, Dll::Get().ApplyTo(explorer.tray, &look)); // a window of Explorer, but no taskbar
+    CHECK_EQ(kNotFound, Dll::Get().ApplyTo(GetDesktopWindow(), &look));
+    both[0].Remove();
+    explorer.WaitForTaskbars(1);
+    CHECK_EQ(kNotFound, Dll::Get().ApplyTo(both[0].window, &look));
+    both[1].ExpectFill(fake::Brush(fake::kSolid, kTint));
+    FakeExplorer other;
+    CHECK_EQ(kNotFound, Dll::Get().ApplyTo(other.First().window, &look)); // a taskbar of another process
+}
+
+TEST(EveryLook_CanBeRestored)
+{
+    FakeExplorer explorer;
+    explorer.First();
+    PostMessageW(explorer.tray, fake::kAddTaskbar, 0, 0);
+    const std::vector<FakeTaskbar> both = explorer.WaitForTaskbars(2);
+    CHECK_EQ(S_OK, explorer.Attach());
+    constexpr uint32_t kStyles[] = {WfTaskbarStyle_Clear, WfTaskbarStyle_Glass, WfTaskbarStyle_Blur, WfTaskbarStyle_Normal};
+    for (const uint32_t all : kStyles)
+        for (const uint32_t one : kStyles)
+        {
+            Apply(all, kTint, true);
+            ApplyTo(both[0], one, 0x20000000, true);
+            both[0].ExpectTopLine(fake::Brush(fake::kSolid, 0));
+            both[1].ExpectTopLine(fake::Brush(fake::kSolid, 0));
+            CHECK_EQ(S_OK, Dll::Get().Restore());
+            for (const FakeTaskbar& taskbar : both)
+            {
+                taskbar.ExpectTopLine(kOriginalTopLine);
+                taskbar.ExpectFill(kOriginalLight);
+            }
+        }
+    ApplyTo(both[0], WfTaskbarStyle_Clear, kTint, false);
+    both[0].ExpectFill(fake::Brush(fake::kSolid, kTint));
+    CHECK_EQ(kOriginalLight, both[1].Fill());
+}
+
+TEST(HostKilled_AlsoEndsTheLookOfASingleTaskbar)
+{
+    FakeExplorer explorer;
+    const FakeTaskbar taskbar = explorer.First();
+    {
+        Host host(explorer.tray, 0x10000000);
+        taskbar.ExpectFill(fake::Brush(fake::kSolid, 0x10000000));
+        host.child.Kill();
+        taskbar.ExpectFill(kOriginalLight);
+    }
+    CHECK_EQ(S_OK, explorer.Attach());
+    ApplyTo(taskbar, WfTaskbarStyle_Clear, kTint, false);
+    taskbar.ExpectFill(fake::Brush(fake::kSolid, kTint));
+    Host next(explorer.tray, 0x30000000); // its Apply is for every taskbar
+    taskbar.ExpectFill(fake::Brush(fake::kSolid, 0x30000000));
+    next.child.Kill();
+    taskbar.ExpectFill(kOriginalLight);
+}
+
+TEST(ChangingTheLook_NeverShowsTheOriginal)
+{
+    FakeExplorer explorer;
+    const FakeTaskbar taskbar = explorer.First();
+    CHECK_EQ(S_OK, explorer.Attach());
+    Apply(WfTaskbarStyle_Clear, kTint, false);
+    taskbar.ExpectFill(fake::Brush(fake::kSolid, kTint));
+    PostMessageW(taskbar.window, fake::kWatchFill, 0, 0);
+    for (int i = 0; i < 10; ++i)
+    {
+        ApplyTo(taskbar, WfTaskbarStyle_Glass, kTint, false);
+        taskbar.ExpectFill(fake::Brush(fake::kAcrylic, kTint));
+        ApplyTo(taskbar, WfTaskbarStyle_Blur, kTint, false);
+        taskbar.ExpectFill(fake::Brush(fake::kBlur, kTint));
+        ApplyTo(taskbar, WfTaskbarStyle_Clear, kTint, false);
+        taskbar.ExpectFill(fake::Brush(fake::kSolid, kTint));
+    }
+    printf("       30 changes of style: Fill changed %lld times, %lld times to the original\n",
+        static_cast<long long>(taskbar.Ask(fake::kFillChanges)), static_cast<long long>(taskbar.Ask(fake::kOriginalsShown)));
+    CHECK(taskbar.Ask(fake::kFillChanges) >= 30);
+    CHECK_EQ(0, taskbar.Ask(fake::kOriginalsShown));
+}
+
+TEST(ChangingTheLookOften_DoesNotLeak)
+{
+    FakeExplorer explorer;
+    const FakeTaskbar taskbar = explorer.First();
+    CHECK_EQ(S_OK, explorer.Attach());
+    const auto change = [&](int times) {
+        for (int i = 0; i < times; ++i)
+        {
+            constexpr uint32_t kStyles[] = {WfTaskbarStyle_Clear, WfTaskbarStyle_Glass, WfTaskbarStyle_Blur};
+            constexpr fake::Kind kKinds[] = {fake::kSolid, fake::kAcrylic, fake::kBlur};
+            ApplyTo(taskbar, kStyles[i % 3], kTint, i % 2 == 0);
+            const ULONGLONG deadline = GetTickCount64() + 5000;
+            while (taskbar.Fill() != fake::Brush(kKinds[i % 3], kTint) && GetTickCount64() < deadline)
+                Sleep(1);
+            CHECK_EQ(fake::Brush(kKinds[i % 3], kTint), taskbar.Fill());
+        }
+    };
+    change(300);
+    const long long before = explorer.PrivateKb();
+    change(900);
+    const long long grown = explorer.PrivateKb() - before;
+    printf("       900 changes of style: %lld KB\n", grown);
+    CHECK(grown < 3 * 1024);
 }
 
 TEST(Restore_BringsBothPartsBack)
