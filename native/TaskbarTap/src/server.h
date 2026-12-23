@@ -11,6 +11,8 @@ namespace wf
     {
         virtual ServerState State() = 0;
         virtual void Apply(const WfTaskbarAppearance& look) = 0;
+        // Done, or NoSuchTaskbar when `taskbar` is not (or no longer) a taskbar of this Explorer.
+        virtual Reply ApplyTo(HWND taskbar, const WfTaskbarAppearance& look) = 0;
         virtual void Restore() = 0;
 
     protected:

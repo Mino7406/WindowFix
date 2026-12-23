@@ -10,6 +10,7 @@ public partial class App : Application
     protected override void OnStartup(StartupEventArgs e)
     {
         base.OnStartup(e);
+        RaisePriority(); // first: everything below, and every app WindowFix opens, gets the same priority
         if (e.Args.Length >= 3 && e.Args[0] == Core.Update.UpdateSwap.ApplyArg)
         {
             Updater.RunSwap(e.Args[1], e.Args[2]);
@@ -24,6 +25,18 @@ public partial class App : Application
         };
         _host = new AppHost(this);
         _host.Run(e.Args);
+    }
+
+    private static void RaisePriority()
+    {
+        try
+        {
+            if (Core.Startup.ProcessPriority.RaiseToNormal()) Trace("priority was low, raised to normal");
+        }
+        catch (Exception ex)
+        {
+            LogError(ex); // slower under load, but it works
+        }
     }
 
     protected override void OnExit(ExitEventArgs e)

@@ -1,0 +1,62 @@
+<UserControl x:Class="WindowFix.Controls.TaskbarLookRow"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             Focusable="False">
+    <UserControl.Resources>
+        <!-- Shown only when the row was reached with the keyboard -->
+        <Style x:Key="RowFocus">
+            <Setter Property="Control.Template">
+                <Setter.Value>
+                    <ControlTemplate><Rectangle RadiusX="7" RadiusY="7" Stroke="{DynamicResource Accent}" StrokeThickness="1.5" /></ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+    </UserControl.Resources>
+    <Border x:Name="Box" CornerRadius="8" BorderThickness="1" BorderBrush="Transparent">
+        <StackPanel>
+            <DockPanel>
+                <CheckBox x:Name="EnabledSwitch" DockPanel.Dock="Right" Margin="6,0,0,0" VerticalAlignment="Center"
+                          Checked="OnEnabledToggled" Unchecked="OnEnabledToggled" />
+                <ToggleButton x:Name="Header" Cursor="Hand" FocusVisualStyle="{StaticResource RowFocus}" HorizontalContentAlignment="Stretch"
+                              Foreground="{DynamicResource Fg.Primary}" Checked="OnHeaderToggled" Unchecked="OnHeaderToggled">
+                    <ToggleButton.Template>
+                        <ControlTemplate TargetType="ToggleButton">
+                            <Border x:Name="Bd" Background="Transparent" CornerRadius="7" Padding="10,8">
+                                <DockPanel>
+                                    <Path DockPanel.Dock="Left" Data="M0,0 L4,4 L0,8" Stroke="{DynamicResource Fg.Muted}" StrokeThickness="1.6"
+                                          StrokeStartLineCap="Round" StrokeEndLineCap="Round" VerticalAlignment="Center" Margin="2,0,12,0"
+                                          RenderTransformOrigin="0.5,0.5">
+                                        <Path.RenderTransform><RotateTransform x:Name="Rot" Angle="0" /></Path.RenderTransform>
+                                    </Path>
+                                    <ContentPresenter VerticalAlignment="Center" />
+                                </DockPanel>
+                            </Border>
+                            <ControlTemplate.Triggers>
+                                <Trigger Property="IsMouseOver" Value="True">
+                                    <Setter TargetName="Bd" Property="Background" Value="{DynamicResource Bg.Hover}" />
+                                </Trigger>
+                                <Trigger Property="IsChecked" Value="True">
+                                    <Trigger.EnterActions><BeginStoryboard><Storyboard>
+                                        <DoubleAnimation Storyboard.TargetName="Rot" Storyboard.TargetProperty="Angle" To="90" Duration="0:0:0.15" />
+                                    </Storyboard></BeginStoryboard></Trigger.EnterActions>
+                                    <Trigger.ExitActions><BeginStoryboard><Storyboard>
+                                        <DoubleAnimation Storyboard.TargetName="Rot" Storyboard.TargetProperty="Angle" To="0" Duration="0:0:0.15" />
+                                    </Storyboard></BeginStoryboard></Trigger.ExitActions>
+                                </Trigger>
+                            </ControlTemplate.Triggers>
+                        </ControlTemplate>
+                    </ToggleButton.Template>
+                    <DockPanel x:Name="Texts">
+                        <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Margin="12,0,0,0">
+                            <Border x:Name="Dot" Width="11" Height="11" CornerRadius="5.5" BorderThickness="1" BorderBrush="{DynamicResource Input.Border}"
+                                    VerticalAlignment="Center" Margin="0,0,6,0" />
+                            <TextBlock x:Name="SummaryText" Foreground="{DynamicResource Fg.Secondary}" VerticalAlignment="Center" />
+                        </StackPanel>
+                        <TextBlock x:Name="TitleText" VerticalAlignment="Center" TextWrapping="Wrap" />
+                    </DockPanel>
+                </ToggleButton>
+            </DockPanel>
+            <Border x:Name="Body" Padding="28,4,14,14" Visibility="Collapsed" />
+        </StackPanel>
+    </Border>
+</UserControl>

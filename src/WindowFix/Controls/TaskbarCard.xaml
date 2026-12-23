@@ -1,0 +1,23 @@
+<UserControl x:Class="WindowFix.Controls.TaskbarCard"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             Focusable="False">
+    <StackPanel>
+        <CheckBox x:Name="Master" Checked="OnMasterToggled" Unchecked="OnMasterToggled" Margin="0">
+            <StackPanel>
+                <TextBlock Text="투명 작업표시줄 켜기" FontWeight="SemiBold" />
+                <TextBlock Style="{StaticResource Hint}" Text="작업표시줄 배경을 지워서 바탕화면이 비쳐 보이게 해요. 아이콘과 시계는 그대로예요.&#10;켜 두면 창을 닫아도 WindowFix가 백그라운드에서 계속 실행돼요." />
+            </StackPanel>
+        </CheckBox>
+        <TextBlock x:Name="NoticeText" Style="{StaticResource Hint}" Margin="46,10,0,0" Visibility="Collapsed" />
+
+        <StackPanel x:Name="Options" Margin="0,12,0,0" Visibility="Collapsed">
+            <!-- The desktop look is all most people need, so it comes first and alone -->
+            <StackPanel x:Name="DesktopRow" />
+            <TextBlock Text="상황에 따라 다르게" Style="{StaticResource Label}" Margin="10,14,10,0" />
+            <TextBlock Style="{StaticResource Hint}" Margin="10,1,10,4"
+                       Text="켠 상황에서만 모양이 바뀌어요. 꺼 두면 바탕화면 모양 그대로예요." />
+            <StackPanel x:Name="SituationRows" />
+        </StackPanel>
+    </StackPanel>
+</UserControl>

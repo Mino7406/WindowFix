@@ -32,7 +32,7 @@ public partial class MainWindow : Window
         _host.Lock.StateChanged += _ => Dispatcher.Invoke(RefreshToggles);
         _host.Applied += (p, r) => Dispatcher.Invoke(() => ShowReport(p, r));
         _host.UpdateAvailable += r => Dispatcher.Invoke(() => ShowUpdate(r));
-        _host.Taskbar.Changed += RefreshTaskbarCard;
+        TaskbarOptions.Attach(_host.Taskbar);
         if (_host.PendingUpdate is { } pending) ShowUpdate(pending);
         System.ComponentModel.DependencyPropertyDescriptor
             .FromProperty(TextBlock.TextProperty, typeof(TextBlock))
@@ -138,7 +138,7 @@ public partial class MainWindow : Window
         }
         else AdminState.Inlines.Add(new System.Windows.Documents.Run("지금은 일반 권한으로 실행 중이에요."));
         if (_host.IsElevated) AdminBanner.Visibility = Visibility.Collapsed;
-        RefreshTaskbarCard();
+        TaskbarOptions.Refresh();
     }
 
     private void MarkStartupChoice(Guid? id)
@@ -511,59 +511,6 @@ public partial class MainWindow : Window
     {
         _host.Config.Settings.ShowLockButton = ButtonCheck.IsChecked == true;
         _host.SaveConfig();
-    }
-
-    // "투명 작업표시줄 켜기" card
-
-    private bool _refreshingTaskbar;
-    private bool _draggingStrength;
-    private bool _strengthUnsaved;
-
-    private void RefreshTaskbarCard()
-    {
-        var s = _host.Config.Settings;
-        bool on = _host.Taskbar.IsSupported && s.TaskbarEnabled;
-        _refreshingTaskbar = true; // setting the controls below must not count as the user changing them
-        TaskbarCheck.IsEnabled = _host.Taskbar.IsSupported;
-        TaskbarCheck.IsChecked = on;
-        TaskbarOptions.Visibility = on ? Visibility.Visible : Visibility.Collapsed;
-        TaskbarClear.IsChecked = s.TaskbarLooks.Desktop.Style == TaskbarStyle.Clear;
-        TaskbarGlass.IsChecked = s.TaskbarLooks.Desktop.Style == TaskbarStyle.Acrylic;
-        TaskbarStrengthSlider.Value = Math.Round((s.TaskbarLooks.Desktop.Argb >> 24) / 2.55);
-        TaskbarStrengthText.Text = $"{TaskbarStrengthSlider.Value:0}%";
-        TaskbarLineCheck.IsChecked = !s.TaskbarLooks.Desktop.ShowTopLine;
-        _refreshingTaskbar = false;
-        var notice = _host.Taskbar.Notice;
-        TaskbarNotice.Text = notice;
-        TaskbarNotice.Visibility = notice.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
-    }
-
-    private void OnTaskbarClick(object sender, RoutedEventArgs e) => _host.Taskbar.SetEnabled(TaskbarCheck.IsChecked == true);
-
-    private void OnTaskbarStyleChecked(object sender, RoutedEventArgs e)
-    {
-        if (!_refreshingTaskbar) _host.Taskbar.SetStyle(sender == TaskbarGlass ? TaskbarStyle.Acrylic : TaskbarStyle.Clear);
-    }
-
-    private void OnTaskbarLineClick(object sender, RoutedEventArgs e) => _host.Taskbar.SetHideTopLine(TaskbarLineCheck.IsChecked == true);
-
-    /// <summary>Dragging only previews on the taskbar and saves once when let go; a key press or a click on the track saves right away.</summary>
-    private void OnTaskbarStrengthChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
-    {
-        if (_refreshingTaskbar) return;
-        TaskbarStrengthText.Text = $"{e.NewValue:0}%";
-        if (_draggingStrength) _strengthUnsaved = true;
-        _host.Taskbar.SetStrength((int)Math.Round(e.NewValue), save: !_draggingStrength);
-    }
-
-    private void OnTaskbarStrengthDragStarted(object sender, System.Windows.Controls.Primitives.DragStartedEventArgs e) => _draggingStrength = true;
-
-    private void OnTaskbarStrengthDragCompleted(object sender, System.Windows.Controls.Primitives.DragCompletedEventArgs e)
-    {
-        _draggingStrength = false;
-        if (!_strengthUnsaved) return;
-        _strengthUnsaved = false;
-        _host.Taskbar.Save();
     }
 
     private void OnStartupClick(object sender, RoutedEventArgs e)

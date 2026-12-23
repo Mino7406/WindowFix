@@ -71,6 +71,7 @@ git clone https://github.com/Mino7406/WindowFix.git
 - `ContextMenu`를 `Style` Setter 안에 직접 넣고 `Click` 핸들러를 달면 실행 시 XAML 로드가 터짐(InvalidCastException) → 리소스로 분리(`LayoutMenu`).
 - RadioButton 네비게이션은 `Click` 말고 `Checked`로(키보드/UIA 선택도 반응하게).
 - 미리보기를 매 프레임 `InvalidateVisual`로 다시 그리면 끊김 → 자식 비주얼 + 변환 애니메이션으로.
+- 작업 스케줄러는 기본 우선순위 7로 실행해서 CPU는 BelowNormal, 디스크와 메모리도 낮음이 된다("항상 관리자"가 이 경우). CPU가 바쁠 때 WindowFix 창만 5~10초 멈췄고, WindowFix가 켠 프로그램도 낮은 우선순위를 물려받았다 → 시작하자마자 `ProcessPriority.RaiseToNormal()`. 직접 실행하면 재현되지 않으니 멈춤을 볼 때는 예약 작업으로 켜서 볼 것.
 - PowerShell에서 Win32 함수에 `$null` 문자열을 넘기면 빈 문자열로 바뀜.
 - Git Bash heredoc 안에 따옴표가 많은 Python을 넣으면 깨지기 쉬움 → 스크립트를 파일로 저장해서 실행.
 - **Claude 데스크톱 앱 안에서 WindowFix를 Start-Process로 켜면 %APPDATA%가 `...\Packages\Claude_...\LocalCache\Roaming`으로 바꿔치기돼서 빈 설정으로 뜸**(사용자가 설정이 날아간 줄 앎). `explorer.exe "<전체경로>\WindowFix.exe"`로 켤 것. Claude 쪽 도구로 config.json을 읽어도 그 가짜 사본이 보일 수 있음.

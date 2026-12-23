@@ -127,15 +127,20 @@ namespace wf
 
     HRESULT HostClient::Apply(const WfTaskbarAppearance& look)
     {
-        return Tell(kMsgApply, look.style, look.hideTopLine != 0, look.tintArgb);
+        return Tell(kMsgApply, &look, static_cast<LPARAM>(look.tintArgb));
+    }
+
+    HRESULT HostClient::ApplyTo(HWND taskbar, const WfTaskbarAppearance& look)
+    {
+        return Tell(kMsgApplyTo, &look, PackTarget(taskbar, look.tintArgb));
     }
 
     HRESULT HostClient::Restore()
     {
-        return Tell(kMsgRestore, 0, false, 0);
+        return Tell(kMsgRestore, nullptr, 0);
     }
 
-    HRESULT HostClient::Tell(UINT message, uint32_t style, bool hideTopLine, uint32_t tint)
+    HRESULT HostClient::Tell(UINT message, const WfTaskbarAppearance* look, LPARAM l)
     {
         Link link;
         {
@@ -145,9 +150,9 @@ namespace wf
         if (!link.server || PidOf(link.server) != link.pid)
             return kNotReady; // never attached, or that Explorer is gone
 
-        const WPARAM w = message == kMsgApply ? PackApply(link.ticket, style, hideTopLine) : link.ticket;
+        const WPARAM w = look ? PackApply(link.ticket, look->style, look->hideTopLine != 0) : link.ticket;
         LRESULT reply = 0;
-        if (!Ask(link.server, message, w, static_cast<LPARAM>(tint), kReplyTimeoutMs, reply))
+        if (!Ask(link.server, message, w, l, kReplyTimeoutMs, reply))
             return PidOf(link.server) == link.pid ? kTimedOut : kNotReady;
         switch (static_cast<Reply>(reply))
         {
@@ -155,6 +160,8 @@ namespace wf
             return S_OK;
         case Reply::NotCurrentHost:
             return S_FALSE;
+        case Reply::NoSuchTaskbar:
+            return HRESULT_FROM_WIN32(ERROR_NOT_FOUND);
         default:
             return E_FAIL;
         }
