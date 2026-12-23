@@ -1,0 +1,488 @@
+// Runs the real DLL against fake_taskbar.exe: loading into another process, XAML, every host and taskbar change.
+//   integration_tests [--medium-target] [filter...]
+// --medium-target: this program is elevated, the fake Explorer is not (WindowFix run as administrator).
+#include "fake_taskbar.h"
+#include "helpers.h"
+#include "protocol.h"
+
+#include <memory>
+
+#include <psapi.h>
+#include <winsafer.h>
+
+using namespace helpers;
+
+namespace
+{
+    bool mediumTarget = false;
+
+    constexpr uint32_t kTint = 0x40102030;
+    constexpr LRESULT kOriginalLight = fake::Brush(fake::kSolid, fake::kLightFill);
+    constexpr LRESULT kOriginalDark = fake::Brush(fake::kSolid, fake::kDarkFill);
+    constexpr LRESULT kOriginalTopLine = fake::Brush(fake::kSolid, fake::kTopLineFill);
+    constexpr LRESULT kOriginalDecoy = fake::Brush(fake::kSolid, fake::kDecoyFill);
+
+    void Require(BOOL ok, const char* what)
+    {
+        if (!ok)
+            throw std::runtime_error(std::string(what) + " failed, error " + std::to_string(GetLastError()));
+    }
+
+    // The token Windows gives programs that are not run as administrator.
+    HANDLE MediumToken()
+    {
+        static const HANDLE token = [] {
+            SAFER_LEVEL_HANDLE level = nullptr;
+            Require(SaferCreateLevel(SAFER_SCOPEID_USER, SAFER_LEVELID_NORMALUSER, SAFER_LEVEL_OPEN, &level, nullptr),
+                "SaferCreateLevel");
+            HANDLE created = nullptr;
+            Require(SaferComputeTokenFromLevel(level, nullptr, &created, 0, nullptr), "SaferComputeTokenFromLevel");
+            SaferCloseLevel(level);
+
+            SID_IDENTIFIER_AUTHORITY authority = SECURITY_MANDATORY_LABEL_AUTHORITY;
+            PSID medium = nullptr;
+            Require(AllocateAndInitializeSid(&authority, 1, SECURITY_MANDATORY_MEDIUM_RID, 0, 0, 0, 0, 0, 0, 0, &medium),
+                "AllocateAndInitializeSid");
+            TOKEN_MANDATORY_LABEL label{};
+            label.Label.Attributes = SE_GROUP_INTEGRITY;
+            label.Label.Sid = medium;
+            Require(SetTokenInformation(created, TokenIntegrityLevel, &label, sizeof(label) + GetLengthSid(medium)),
+                "SetTokenInformation");
+            FreeSid(medium);
+            return created;
+        }();
+        return token;
+    }
+
+    DWORD IntegrityOf(HANDLE process)
+    {
+        HANDLE token = nullptr;
+        Require(OpenProcessToken(process, TOKEN_QUERY, &token), "OpenProcessToken");
+        const Handle owner(token);
+        alignas(TOKEN_MANDATORY_LABEL) BYTE buffer[128];
+        DWORD size = 0;
+        Require(GetTokenInformation(token, TokenIntegrityLevel, buffer, sizeof(buffer), &size), "GetTokenInformation");
+        const PSID sid = reinterpret_cast<TOKEN_MANDATORY_LABEL*>(buffer)->Label.Sid;
+        return *GetSidSubAuthority(sid, static_cast<DWORD>(*GetSidSubAuthorityCount(sid) - 1));
+    }
+
+    struct FakeTaskbar
+    {
+        HWND window;
+
+        LRESULT Ask(UINT message, WPARAM w = 0) const
+        {
+            DWORD_PTR reply = 0;
+            Require(SendMessageTimeoutW(window, message, w, 0, SMTO_NORMAL, 10000, &reply) != 0, "asking the fake taskbar");
+            return static_cast<LRESULT>(reply);
+        }
+        LRESULT Fill() const { return Ask(fake::kQueryBrush, fake::kFill); }
+        LRESULT TopLine() const { return Ask(fake::kQueryBrush, fake::kTopLine); }
+        LRESULT Decoy() const { return Ask(fake::kQueryBrush, fake::kDecoy); }
+        void SetFill(uint32_t argb) const { PostMessageW(window, fake::kSetFill, 0, argb); }
+        void SetTheme(bool light) const { PostMessageW(window, fake::kSetTheme, light ? 1 : 0, 0); }
+        void Remove() const { PostMessageW(window, fake::kRemove, 0, 0); }
+
+        void ExpectFill(LRESULT expected) const
+        {
+            WaitUntil([&] { return Fill() == expected; });
+            CHECK_EQ(expected, Fill());
+        }
+        void ExpectTopLine(LRESULT expected) const
+        {
+            WaitUntil([&] { return TopLine() == expected; });
+            CHECK_EQ(expected, TopLine());
+        }
+    };
+
+    struct FakeExplorer
+    {
+        Child process;
+        HWND tray = nullptr;
+
+        explicit FakeExplorer(const std::wstring& options = L"")
+            : process(L"\"" + ExeFolder() + L"fake_taskbar.exe\" " + options, mediumTarget ? MediumToken() : nullptr)
+        {
+            if (!WaitUntil([&] { return (tray = FindWindowOf(process.pid, fake::kTrayClass)) != nullptr || !process.Alive(); }) ||
+                !tray)
+                throw std::runtime_error("fake_taskbar.exe did not start");
+        }
+
+        std::vector<FakeTaskbar> Taskbars() const
+        {
+            std::vector<FakeTaskbar> found;
+            HWND window = nullptr;
+            while ((window = FindWindowExW(nullptr, window, fake::kTaskbarClass, nullptr)) != nullptr)
+            {
+                DWORD owner = 0;
+                GetWindowThreadProcessId(window, &owner);
+                if (owner == process.pid)
+                    found.push_back({window});
+            }
+            return found;
+        }
+
+        std::vector<FakeTaskbar> WaitForTaskbars(size_t count) const
+        {
+            std::vector<FakeTaskbar> found;
+            if (!WaitUntil([&] {
+                    found = Taskbars();
+                    if (found.size() != count)
+                        return false;
+                    for (const FakeTaskbar& taskbar : found)
+                        if (!taskbar.Ask(fake::kIsLoaded))
+                            return false;
+                    return true;
+                }))
+                throw std::runtime_error("the fake taskbars did not load; found " + std::to_string(found.size()));
+            return found;
+        }
+
+        FakeTaskbar First() const { return WaitForTaskbars(1).front(); }
+
+        HRESULT Attach(DWORD timeoutMs = 15000) const
+        {
+            return Dll::Get().Attach(tray, GetCurrentProcessId(), timeoutMs);
+        }
+
+        // Adds and removes `count` elements; returns how many KB the process grew.
+        long long Churn(size_t count) const
+        {
+            const auto rounds = [&] { return reinterpret_cast<uintptr_t>(GetPropW(tray, fake::kChurnDone)); };
+            const long long before = PrivateKb();
+            const uintptr_t done = rounds();
+            PostMessageW(tray, fake::kChurn, count, 0);
+            CHECK(WaitUntil([&] { return rounds() == done + 1; }, 120000));
+            return PrivateKb() - before;
+        }
+
+        long long PrivateKb() const
+        {
+            const Handle handle(OpenProcess(PROCESS_QUERY_INFORMATION | PROCESS_VM_READ, FALSE, process.pid));
+            PROCESS_MEMORY_COUNTERS_EX counters{sizeof(counters)};
+            Require(GetProcessMemoryInfo(handle, reinterpret_cast<PROCESS_MEMORY_COUNTERS*>(&counters), sizeof(counters)),
+                "GetProcessMemoryInfo");
+            return static_cast<long long>(counters.PrivateUsage / 1024);
+        }
+
+        ULONGLONG CpuMs() const
+        {
+            FILETIME created, exited, kernel, user;
+            Require(GetProcessTimes(process.process, &created, &exited, &kernel, &user), "GetProcessTimes");
+            const auto ticks = [](const FILETIME& t) { return (static_cast<ULONGLONG>(t.dwHighDateTime) << 32) | t.dwLowDateTime; };
+            return (ticks(kernel) + ticks(user)) / 10000;
+        }
+    };
+
+    void Apply(uint32_t style, uint32_t argb, bool hideTopLine)
+    {
+        const WfTaskbarAppearance look = Look(style, argb, hideTopLine);
+        CHECK_EQ(S_OK, Dll::Get().Apply(&look));
+    }
+
+    int CountServers(DWORD pid)
+    {
+        int count = 0;
+        HWND window = nullptr;
+        while ((window = FindWindowExW(HWND_MESSAGE, window, wf::kServerClass, nullptr)) != nullptr)
+        {
+            DWORD owner = 0;
+            GetWindowThreadProcessId(window, &owner);
+            count += owner == pid ? 1 : 0;
+        }
+        return count;
+    }
+}
+
+// The stand-in itself has to be right before anything else means something.
+TEST(Fake_StartsWithItsOwnColours)
+{
+    FakeExplorer explorer;
+    const FakeTaskbar taskbar = explorer.First();
+    CHECK_EQ(kOriginalLight, taskbar.Fill());
+    CHECK_EQ(kOriginalTopLine, taskbar.TopLine());
+    CHECK_EQ(kOriginalDecoy, taskbar.Decoy());
+    taskbar.SetTheme(false);
+    taskbar.ExpectFill(kOriginalDark);
+}
+
+TEST(Fake_RunsAtTheAskedIntegrityLevel)
+{
+    FakeExplorer explorer;
+    const DWORD own = IntegrityOf(GetCurrentProcess());
+    const DWORD target = IntegrityOf(explorer.process.process);
+    printf("       this program: 0x%lX, fake Explorer: 0x%lX\n", own, target);
+    if (mediumTarget)
+    {
+        CHECK_EQ(static_cast<DWORD>(SECURITY_MANDATORY_HIGH_RID), own);
+        CHECK_EQ(static_cast<DWORD>(SECURITY_MANDATORY_MEDIUM_RID), target);
+    }
+    else
+        CHECK_EQ(own, target);
+}
+
+TEST(Clear_ReplacesOnlyTheTaskbarBackground)
+{
+    FakeExplorer explorer;
+    const FakeTaskbar taskbar = explorer.First();
+    CHECK_EQ(S_OK, explorer.Attach());
+    Apply(WfTaskbarStyle_Clear, kTint, false);
+    taskbar.ExpectFill(fake::Brush(fake::kSolid, kTint));
+    CHECK_EQ(kOriginalTopLine, taskbar.TopLine());
+    CHECK_EQ(kOriginalDecoy, taskbar.Decoy());
+}
+
+TEST(TopLine_HidesAndComesBack)
+{
+    FakeExplorer explorer;
+    const FakeTaskbar taskbar = explorer.First();
+    CHECK_EQ(S_OK, explorer.Attach());
+    Apply(WfTaskbarStyle_Clear, kTint, true);
+    taskbar.ExpectTopLine(fake::Brush(fake::kSolid, 0));
+    Apply(WfTaskbarStyle_Clear, kTint, false);
+    taskbar.ExpectTopLine(kOriginalTopLine);
+    taskbar.ExpectFill(fake::Brush(fake::kSolid, kTint));
+}
+
+TEST(Glass_IsAcrylicWithTheTintAsFallback)
+{
+    FakeExplorer explorer;
+    const FakeTaskbar taskbar = explorer.First();
+    CHECK_EQ(S_OK, explorer.Attach());
+    Apply(WfTaskbarStyle_Glass, kTint, false);
+    taskbar.ExpectFill(fake::Brush(fake::kAcrylic, kTint));
+    CHECK_EQ(static_cast<LRESULT>(kTint), taskbar.Ask(fake::kQueryFallback));
+    Apply(WfTaskbarStyle_Glass, 0xC0FFFFFF, false);
+    taskbar.ExpectFill(fake::Brush(fake::kAcrylic, 0xC0FFFFFF));
+    Apply(WfTaskbarStyle_Clear, 0, false);
+    taskbar.ExpectFill(fake::Brush(fake::kSolid, 0));
+}
+
+TEST(Restore_BringsBothPartsBack)
+{
+    FakeExplorer explorer;
+    const FakeTaskbar taskbar = explorer.First();
+    CHECK_EQ(S_OK, explorer.Attach());
+    Apply(WfTaskbarStyle_Glass, kTint, true);
+    taskbar.ExpectTopLine(fake::Brush(fake::kSolid, 0));
+    CHECK_EQ(S_OK, Dll::Get().Restore());
+    taskbar.ExpectFill(kOriginalLight);
+    taskbar.ExpectTopLine(kOriginalTopLine);
+    // Still attached: the switch can be turned on again.
+    Apply(WfTaskbarStyle_Clear, kTint, false);
+    taskbar.ExpectFill(fake::Brush(fake::kSolid, kTint));
+}
+
+TEST(WindowsChangingTheFill_KeepsOurLookAndBecomesTheOriginal)
+{
+    FakeExplorer explorer;
+    const FakeTaskbar taskbar = explorer.First();
+    CHECK_EQ(S_OK, explorer.Attach());
+    Apply(WfTaskbarStyle_Clear, kTint, false);
+    taskbar.ExpectFill(fake::Brush(fake::kSolid, kTint));
+    for (uint32_t windowsColour : {0xFF0000AAu, 0xFF0000BBu})
+    {
+        taskbar.SetFill(windowsColour);
+        taskbar.Ask(fake::kIsLoaded); // the posted change has been made
+        taskbar.ExpectFill(fake::Brush(fake::kSolid, kTint));
+        Sleep(200);
+        CHECK_EQ(fake::Brush(fake::kSolid, kTint), taskbar.Fill());
+    }
+    CHECK_EQ(S_OK, Dll::Get().Restore());
+    taskbar.ExpectFill(fake::Brush(fake::kSolid, 0xFF0000BB));
+}
+
+TEST(ThemeChange_KeepsOurLookAndRestoresToTheNewTheme)
+{
+    FakeExplorer explorer;
+    const FakeTaskbar taskbar = explorer.First();
+    CHECK_EQ(S_OK, explorer.Attach());
+    Apply(WfTaskbarStyle_Clear, kTint, false);
+    taskbar.ExpectFill(fake::Brush(fake::kSolid, kTint));
+    taskbar.SetTheme(false);
+    taskbar.Ask(fake::kIsLoaded);
+    Sleep(200);
+    taskbar.ExpectFill(fake::Brush(fake::kSolid, kTint));
+    CHECK_EQ(S_OK, Dll::Get().Restore());
+    taskbar.ExpectFill(kOriginalDark);
+    // The original still follows the theme by itself.
+    taskbar.SetTheme(true);
+    taskbar.ExpectFill(kOriginalLight);
+}
+
+TEST(NewTaskbars_GetTheLastLook)
+{
+    FakeExplorer explorer;
+    explorer.First();
+    CHECK_EQ(S_OK, explorer.Attach());
+    Apply(WfTaskbarStyle_Clear, kTint, true);
+    PostMessageW(explorer.tray, fake::kAddTaskbar, 0, 0); // same UI thread
+    explorer.WaitForTaskbars(2);
+    PostMessageW(explorer.tray, fake::kAddTaskbar, 1, 0); // UI thread of its own
+    for (const FakeTaskbar& taskbar : explorer.WaitForTaskbars(3))
+    {
+        taskbar.ExpectFill(fake::Brush(fake::kSolid, kTint));
+        taskbar.ExpectTopLine(fake::Brush(fake::kSolid, 0));
+        CHECK_EQ(kOriginalDecoy, taskbar.Decoy());
+    }
+    CHECK_EQ(S_OK, Dll::Get().Restore());
+    for (const FakeTaskbar& taskbar : explorer.Taskbars())
+    {
+        taskbar.ExpectFill(kOriginalLight);
+        taskbar.ExpectTopLine(kOriginalTopLine);
+    }
+}
+
+TEST(RemovedTaskbar_LeavesTheOthersWorking)
+{
+    FakeExplorer explorer;
+    explorer.First();
+    PostMessageW(explorer.tray, fake::kAddTaskbar, 0, 0);
+    const std::vector<FakeTaskbar> both = explorer.WaitForTaskbars(2);
+    CHECK_EQ(S_OK, explorer.Attach());
+    Apply(WfTaskbarStyle_Clear, kTint, true);
+    both[0].ExpectFill(fake::Brush(fake::kSolid, kTint));
+    both[1].ExpectFill(fake::Brush(fake::kSolid, kTint));
+    both[0].Remove();
+    explorer.WaitForTaskbars(1);
+    Apply(WfTaskbarStyle_Clear, 0x80000000, true);
+    both[1].ExpectFill(fake::Brush(fake::kSolid, 0x80000000));
+    CHECK_EQ(S_OK, Dll::Get().Restore());
+    both[1].ExpectFill(kOriginalLight);
+    CHECK(explorer.process.Alive());
+}
+
+TEST(HostKilled_BringsTheOriginalBack)
+{
+    FakeExplorer explorer;
+    const FakeTaskbar taskbar = explorer.First();
+    Host host(explorer.tray, kTint);
+    taskbar.ExpectFill(fake::Brush(fake::kSolid, kTint));
+    host.child.Kill();
+    taskbar.ExpectFill(kOriginalLight);
+}
+
+TEST(HostReplaced_OnlyTheNewestCounts)
+{
+    FakeExplorer explorer;
+    const FakeTaskbar taskbar = explorer.First();
+    Host older(explorer.tray, 0x10000000);
+    Host newer(explorer.tray, kTint);
+    taskbar.ExpectFill(fake::Brush(fake::kSolid, kTint));
+    older.RestoreLate();
+    older.child.Kill();
+    Sleep(300);
+    CHECK_EQ(fake::Brush(fake::kSolid, kTint), taskbar.Fill());
+    newer.child.Kill();
+    taskbar.ExpectFill(kOriginalLight);
+}
+
+TEST(AttachAgain_ReusesTheLoadedDll)
+{
+    FakeExplorer explorer;
+    const FakeTaskbar taskbar = explorer.First();
+    CHECK_EQ(S_OK, explorer.Attach());
+    const ULONGLONG start = GetTickCount64();
+    CHECK_EQ(S_OK, explorer.Attach());
+    CHECK(GetTickCount64() - start < 500);
+
+    // Another WindowFix build with the same API version, in its own folder.
+    const std::wstring folder = ExeFolder() + L"other build\\";
+    CreateDirectoryW(folder.c_str(), nullptr);
+    CHECK(CopyFileW((ExeFolder() + L"WindowFixTaskbar.dll").c_str(), (folder + L"WindowFixTaskbar.dll").c_str(), FALSE) ||
+          GetLastError() == ERROR_SHARING_VIOLATION);
+    Dll other(folder + L"WindowFixTaskbar.dll");
+    CHECK_EQ(S_OK, other.Attach(explorer.tray, GetCurrentProcessId(), 15000));
+    const WfTaskbarAppearance look = Look(WfTaskbarStyle_Clear, kTint, false);
+    CHECK_EQ(S_OK, other.Apply(&look));
+    taskbar.ExpectFill(fake::Brush(fake::kSolid, kTint));
+    CHECK_EQ(1, CountServers(explorer.process.pid));
+}
+
+TEST(AttachDuringExplorerStart_WaitsForTheTaskbar)
+{
+    FakeExplorer explorer(L"--late 1500");
+    CHECK_EQ(S_OK, explorer.Attach());
+    Apply(WfTaskbarStyle_Clear, kTint, false);
+    explorer.First().ExpectFill(fake::Brush(fake::kSolid, kTint));
+}
+
+TEST(ExplorerWithoutKnownTaskbar_TimesOut)
+{
+    FakeExplorer explorer(L"--no-taskbar");
+    const FakeTaskbar window = explorer.First();
+    const ULONGLONG start = GetTickCount64();
+    CHECK_EQ(kTimedOut, explorer.Attach(2500));
+    CHECK(GetTickCount64() - start < 5000);
+    CHECK_EQ(kOriginalDecoy, window.Decoy());
+    CHECK(explorer.process.Alive());
+}
+
+TEST(BusyExplorer_NeverBlocksTheCaller)
+{
+    FakeExplorer explorer;
+    const FakeTaskbar taskbar = explorer.First();
+    CHECK_EQ(S_OK, explorer.Attach());
+    PostMessageW(explorer.tray, fake::kHang, 3000, 0);
+    Sleep(100);
+    const ULONGLONG start = GetTickCount64();
+    for (uint32_t i = 0; i < 300; ++i)
+        Apply(WfTaskbarStyle_Clear, i << 24 >> 1, false);
+    Apply(WfTaskbarStyle_Clear, kTint, false);
+    const ULONGLONG took = GetTickCount64() - start;
+    printf("       301 changes while Explorer hangs: %llu ms\n", took);
+    CHECK(took < 1000);
+    taskbar.ExpectFill(fake::Brush(fake::kSolid, kTint));
+}
+
+TEST(Idle_UsesNoCpu)
+{
+    FakeExplorer explorer;
+    const FakeTaskbar taskbar = explorer.First();
+    CHECK_EQ(S_OK, explorer.Attach());
+    Apply(WfTaskbarStyle_Glass, kTint, true);
+    taskbar.ExpectFill(fake::Brush(fake::kAcrylic, kTint));
+    Sleep(2000); // let start-up work and the acrylic cross-fade finish
+    const ULONGLONG applied = explorer.CpuMs();
+    Sleep(4000);
+    const ULONGLONG whileApplied = explorer.CpuMs() - applied;
+    CHECK_EQ(S_OK, Dll::Get().Restore());
+    taskbar.ExpectFill(kOriginalLight);
+    Sleep(1000);
+    const ULONGLONG restored = explorer.CpuMs();
+    Sleep(4000);
+    const ULONGLONG whileRestored = explorer.CpuMs() - restored;
+    printf("       CPU time in 4 s: %llu ms applied, %llu ms restored\n", whileApplied, whileRestored);
+    CHECK(whileApplied < 40);
+    CHECK(whileRestored < 40);
+}
+
+TEST(ElementsComingAndGoing_DoNotLeak)
+{
+    FakeExplorer explorer;
+    const FakeTaskbar taskbar = explorer.First();
+    explorer.Churn(5000);
+    const long long without = explorer.Churn(20000);
+    CHECK_EQ(S_OK, explorer.Attach());
+    Apply(WfTaskbarStyle_Clear, kTint, false);
+    explorer.Churn(5000);
+    const long long with = explorer.Churn(20000);
+    printf("       20000 elements: %lld KB without the DLL, %lld KB with it\n", without, with);
+    CHECK(explorer.process.Alive());
+    CHECK(with < without + 8 * 1024);
+}
+
+int wmain(int argc, wchar_t** argv)
+{
+    if (argc == 7 && std::wstring(argv[1]) == L"--host")
+        return RunHost(argv + 2);
+    std::vector<std::wstring> filters;
+    for (int i = 1; i < argc; ++i)
+    {
+        if (std::wstring(argv[i]) == L"--medium-target")
+            mediumTarget = true;
+        else
+            filters.push_back(argv[i]);
+    }
+    return check::Run(filters);
+}

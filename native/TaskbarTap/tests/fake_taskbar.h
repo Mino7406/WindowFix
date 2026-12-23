@@ -1,0 +1,48 @@
+// How the integration tests talk to fake_taskbar.exe. Queries are sent, changes are posted.
+#pragma once
+
+#include <windows.h>
+
+namespace fake
+{
+    // One per process, no XAML in it: stands for Shell_TrayWnd.
+    inline constexpr wchar_t kTrayClass[] = L"WfFakeTray";
+    // One per monitor, each with its own XAML island.
+    inline constexpr wchar_t kTaskbarClass[] = L"WfFakeTaskbar";
+
+    // To the tray window
+    inline constexpr UINT kAddTaskbar = WM_APP + 100; // wParam: 1 = on a UI thread of its own
+    inline constexpr UINT kHang = WM_APP + 101;       // wParam: ms the UI thread stops responding
+    inline constexpr UINT kChurn = WM_APP + 102;      // wParam: elements to add and remove again
+    inline constexpr wchar_t kChurnDone[] = L"WfChurnDone"; // window property, counts finished churns
+
+    // To a taskbar window
+    inline constexpr UINT kIsLoaded = WM_APP + 110;
+    inline constexpr UINT kQueryBrush = WM_APP + 111; // wParam: Shape -> kind << 32 | argb
+    inline constexpr UINT kQueryFallback = WM_APP + 112; // acrylic only -> argb
+    inline constexpr UINT kSetFill = WM_APP + 113;  // lParam: argb; what Explorer does when its colours change
+    inline constexpr UINT kSetTheme = WM_APP + 114; // wParam: 1 = light, 0 = dark
+    inline constexpr UINT kRemove = WM_APP + 115;
+
+    enum Shape : WPARAM
+    {
+        kFill = 0,
+        kTopLine = 1,
+        kDecoy = 2, // also called BackgroundFill, but not inside a TaskbarFrame
+    };
+
+    enum Kind : LRESULT
+    {
+        kNothing = 0,
+        kSolid = 1,
+        kAcrylic = 2, // argb: TintOpacity as alpha, TintColor as rgb
+        kOther = 3,
+    };
+
+    constexpr LRESULT Brush(Kind kind, unsigned argb) { return (static_cast<LRESULT>(kind) << 32) | argb; }
+
+    inline constexpr unsigned kLightFill = 0xFF112233;
+    inline constexpr unsigned kDarkFill = 0xFF445566;
+    inline constexpr unsigned kTopLineFill = 0xFF778899;
+    inline constexpr unsigned kDecoyFill = 0xFFABCDEF;
+}
