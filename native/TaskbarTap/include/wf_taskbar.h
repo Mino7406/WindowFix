@@ -9,8 +9,8 @@
 extern "C" {
 #endif
 
-// Raise when the struct, an export or the in-Explorer protocol changes.
-#define WF_TASKBAR_API_VERSION 1u
+// Raise when the struct, an export or the in-Explorer protocol changes. 2: WfTaskbar_ApplyTo, Blur, Normal.
+#define WF_TASKBAR_API_VERSION 2u
 
 typedef enum WfTaskbarStyle
 {
