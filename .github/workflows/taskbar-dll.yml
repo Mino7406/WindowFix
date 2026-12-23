@@ -117,11 +117,49 @@ jobs:
           out/integration_tests.exe ${{ matrix.options }} Clear_ TopLine_ Glass_ Restore_ Windows Theme NewTaskbars
           exit $LASTEXITCODE
 
+  # The real taskbar of this throw-away machine. Windows Server 2025 is build 26100, the same as Windows 11 24H2.
+  # When it has no XAML taskbar the job is marked as failed ("NOT TESTED") without holding up the package. A real
+  # failure does stop the package.
+  explorer:
+    needs: build
+    runs-on: windows-2025
+    timeout-minutes: 10
+    continue-on-error: true
+    outputs:
+      result: ${{ steps.test.outputs.result }}
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: build-output
+          path: out
+      - id: test
+        name: Real Explorer
+        run: |
+          out/explorer_tests.exe | Tee-Object -Variable log
+          $code = $LASTEXITCODE
+          $result = switch ($code) { 0 { 'passed' } 2 { 'not-tested' } default { 'failed' } }
+          "result=$result" >> $env:GITHUB_OUTPUT
+          $title = switch ($result) { 'passed' { 'Real Explorer: passed' } 'not-tested' { 'Real Explorer: NOT TESTED' } default { 'Real Explorer: FAILED' } }
+          (@("### $title (build $([Environment]::OSVersion.Version.Build))", '```') + $log + '```') >> $env:GITHUB_STEP_SUMMARY
+          if ($result -ne 'passed') { "::warning title=$title::see the job log and the explorer-screenshots artifact" }
+          exit $code
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: explorer-screenshots
+          path: out/screenshots/*.png
+          if-no-files-found: warn
+
   package:
-    needs: [exports, unit, integration]
+    needs: [exports, unit, integration, explorer]
     runs-on: windows-latest
     timeout-minutes: 5
     steps:
+      - name: Real Explorer must not have failed
+        run: |
+          $result = '${{ needs.explorer.outputs.result }}'
+          if ($result -notin 'passed', 'not-tested') { throw "the test in the real Explorer did not pass: '$result'" }
+          "Real Explorer: $result" | Tee-Object -Append $env:GITHUB_STEP_SUMMARY
       - uses: actions/download-artifact@v8
         with:
           name: build-output
