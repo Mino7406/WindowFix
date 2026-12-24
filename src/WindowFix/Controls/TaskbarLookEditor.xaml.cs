@@ -3,6 +3,7 @@ using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Media;
 using WindowFix.Core.Model;
+using WindowFix.Core.Taskbar;
 
 namespace WindowFix.Controls;
 
@@ -48,6 +49,13 @@ public partial class TaskbarLookEditor : UserControl
         _ => "뒤가 그대로 비쳐 보여요.",
     };
 
+    private static string NoticeFor(GlassLoss loss) => loss switch
+    {
+        GlassLoss.None => "",
+        GlassLoss.Invisible => "Windows 투명 효과가 꺼져 있어서 흐려지지 않고 [투명]과 똑같이 보여요. 설정에서 투명 효과를 켜면 흐려져요.",
+        _ => "Windows 투명 효과가 꺼져 있어서 흐려지지 않고 단색으로 보여요. 설정에서 투명 효과를 켜면 흐려져요.",
+    };
+
     /// <summary>"기본" has no colour of its own and "불투명" is always solid.</summary>
     public static bool HasStrength(TaskbarStyle style) => style is not (TaskbarStyle.Normal or TaskbarStyle.Opaque);
 
@@ -73,6 +81,10 @@ public partial class TaskbarLookEditor : UserControl
         PreviewHint.Visibility = _state == TaskbarState.Desktop ? Visibility.Collapsed : Visibility.Visible;
         foreach (RadioButton b in Styles.Children) b.IsChecked = (TaskbarStyle)b.Tag == look.Style;
         StyleHint.Text = HintFor(look.Style);
+        var loss = Feature.LossOf(_state);
+        GlassNoticeText.Text = NoticeFor(loss);
+        GlassNotice.Visibility = loss == GlassLoss.None ? Visibility.Collapsed : Visibility.Visible;
+        StyleHint.Visibility = loss == GlassLoss.None ? Visibility.Visible : Visibility.Collapsed; // it would not be true now
         ColorRow.Visibility = look.Style == TaskbarStyle.Normal ? Visibility.Collapsed : Visibility.Visible;
         Swatch.Background = new SolidColorBrush(ColorPicker.ToColor(look.Argb));
         Picker.Rgb = look.Argb;
@@ -106,6 +118,9 @@ public partial class TaskbarLookEditor : UserControl
         var style = (TaskbarStyle)((RadioButton)sender).Tag;
         Edit(look => look.Style = style, save: true);
     }
+
+    /// <summary>Settings > Personalization > Colors. The note goes away by itself once the effects are on.</summary>
+    private void OnWindowsSettings(object sender, RoutedEventArgs e) => Updater.OpenPage("ms-settings:colors");
 
     private void OnLineToggled(object sender, RoutedEventArgs e)
     {

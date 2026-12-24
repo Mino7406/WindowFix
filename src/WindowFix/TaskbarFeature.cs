@@ -71,8 +71,11 @@ public sealed class TaskbarFeature : IDisposable
     private bool ShowsGlass(TaskbarState state)
     {
         var look = Looks.For(state);
-        return look.Style is TaskbarStyle.Blur or TaskbarStyle.Acrylic && (state == TaskbarState.Desktop || look.Enabled || state == _preview);
+        return TaskbarTheme.IsGlass(look.Style) && (state == TaskbarState.Desktop || look.Enabled || state == _preview);
     }
+
+    /// <summary>For the note next to the look of this situation.</summary>
+    public GlassLoss LossOf(TaskbarState state) => TaskbarTheme.LossOf(Looks.For(state), TaskbarTheme.TransparencyEnabled());
 
     private static string NoticeFor(TaskbarResult? result, bool solidGlass) => result switch
     {
@@ -80,7 +83,7 @@ public sealed class TaskbarFeature : IDisposable
         TaskbarResult.OtherToolRunning => "TranslucentTB가 켜져 있어요. TranslucentTB를 끈 뒤 이 스위치를 다시 켜 주세요.",
         TaskbarResult.RestartNeeded => "컴퓨터를 다시 시작하면 적용돼요.",
         TaskbarResult.Failed => "작업표시줄을 바꾸지 못해서 껐어요. 다시 켜 보고, 계속 안 되면 컴퓨터를 다시 시작해 주세요.",
-        _ => solidGlass ? "Windows 투명 효과가 꺼져 있어서 단색으로 보여요. Windows 설정 > 개인 설정 > 색에서 켤 수 있어요." : "",
+        _ => solidGlass ? "Windows 투명 효과가 꺼져 있어서 흐림과 아크릴을 쓸 수 없어요. Windows 설정 > 개인 설정 > 색에서 켤 수 있어요." : "",
     };
 
     // ---------- from the app and the settings card ----------

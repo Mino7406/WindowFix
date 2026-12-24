@@ -96,23 +96,26 @@
 | [TaskbarCard.xaml.cs:23](../src/WindowFix/Controls/TaskbarCard.xaml.cs#L23) | 코드 | 배터리 절약 모드일 때 |
 | [TaskbarLookRow.xaml.cs:19](../src/WindowFix/Controls/TaskbarLookRow.xaml.cs#L19) | 화면 읽기 프로그램용 | {상황 이름} 켜기 |
 | [TaskbarLookEditor.xaml:23](../src/WindowFix/Controls/TaskbarLookEditor.xaml#L23) | 글자 | 모양 |
-| [TaskbarLookEditor.xaml.cs:35](../src/WindowFix/Controls/TaskbarLookEditor.xaml.cs#L35) | 코드 | 기본 |
-| [TaskbarLookEditor.xaml.cs:36](../src/WindowFix/Controls/TaskbarLookEditor.xaml.cs#L36) | 코드 | 불투명 |
-| [TaskbarLookEditor.xaml.cs:37](../src/WindowFix/Controls/TaskbarLookEditor.xaml.cs#L37) | 코드 | 흐림 |
-| [TaskbarLookEditor.xaml.cs:38](../src/WindowFix/Controls/TaskbarLookEditor.xaml.cs#L38) | 코드 | 아크릴 |
-| [TaskbarLookEditor.xaml.cs:39](../src/WindowFix/Controls/TaskbarLookEditor.xaml.cs#L39) | 코드 | 투명 |
-| [TaskbarLookEditor.xaml.cs:44](../src/WindowFix/Controls/TaskbarLookEditor.xaml.cs#L44) | 코드 | Windows의 원래 작업표시줄이에요. |
-| [TaskbarLookEditor.xaml.cs:45](../src/WindowFix/Controls/TaskbarLookEditor.xaml.cs#L45) | 코드 | 고른 색으로 꽉 채워요. |
-| [TaskbarLookEditor.xaml.cs:46](../src/WindowFix/Controls/TaskbarLookEditor.xaml.cs#L46) | 코드 | 뒤가 뿌옇게 비쳐 보여요. |
-| [TaskbarLookEditor.xaml.cs:47](../src/WindowFix/Controls/TaskbarLookEditor.xaml.cs#L47) | 코드 | 간유리처럼 뿌옇고 은은하게 비쳐 보여요. |
-| [TaskbarLookEditor.xaml.cs:48](../src/WindowFix/Controls/TaskbarLookEditor.xaml.cs#L48) | 코드 | 뒤가 그대로 비쳐 보여요. |
-| [TaskbarLookEditor.xaml.cs:71](../src/WindowFix/Controls/TaskbarLookEditor.xaml.cs#L71) | 코드 | 펼쳐 둔 동안 작업표시줄에 미리 보여 줘요. |
-| [TaskbarLookEditor.xaml.cs:72](../src/WindowFix/Controls/TaskbarLookEditor.xaml.cs#L72) | 코드 | 펼쳐 둔 동안 작업표시줄에 미리 보여 줘요. 실제로 쓰려면 오른쪽 스위치를 켜세요. |
-| [TaskbarLookEditor.xaml:39](../src/WindowFix/Controls/TaskbarLookEditor.xaml#L39) | 글자 | 색 |
-| [TaskbarLookEditor.xaml:43](../src/WindowFix/Controls/TaskbarLookEditor.xaml#L43) | 버튼/글자 | 색 고르기 |
-| [TaskbarLookEditor.xaml:54](../src/WindowFix/Controls/TaskbarLookEditor.xaml#L54) | 글자 | 진하기가 0%라서 고른 색이 안 보여요. 아래에서 진하기를 올려 보세요. |
-| [TaskbarLookEditor.xaml:59](../src/WindowFix/Controls/TaskbarLookEditor.xaml#L59) | 글자 | 진하기 |
-| [TaskbarLookEditor.xaml:67](../src/WindowFix/Controls/TaskbarLookEditor.xaml#L67) | 버튼/글자 | 위쪽 얇은 선 보이기 |
+| [TaskbarLookEditor.xaml.cs:36](../src/WindowFix/Controls/TaskbarLookEditor.xaml.cs#L36) | 코드 | 기본 |
+| [TaskbarLookEditor.xaml.cs:37](../src/WindowFix/Controls/TaskbarLookEditor.xaml.cs#L37) | 코드 | 불투명 |
+| [TaskbarLookEditor.xaml.cs:38](../src/WindowFix/Controls/TaskbarLookEditor.xaml.cs#L38) | 코드 | 흐림 |
+| [TaskbarLookEditor.xaml.cs:39](../src/WindowFix/Controls/TaskbarLookEditor.xaml.cs#L39) | 코드 | 아크릴 |
+| [TaskbarLookEditor.xaml.cs:40](../src/WindowFix/Controls/TaskbarLookEditor.xaml.cs#L40) | 코드 | 투명 |
+| [TaskbarLookEditor.xaml.cs:45](../src/WindowFix/Controls/TaskbarLookEditor.xaml.cs#L45) | 코드 | Windows의 원래 작업표시줄이에요. |
+| [TaskbarLookEditor.xaml.cs:46](../src/WindowFix/Controls/TaskbarLookEditor.xaml.cs#L46) | 코드 | 고른 색으로 꽉 채워요. |
+| [TaskbarLookEditor.xaml.cs:47](../src/WindowFix/Controls/TaskbarLookEditor.xaml.cs#L47) | 코드 | 뒤가 뿌옇게 비쳐 보여요. |
+| [TaskbarLookEditor.xaml.cs:48](../src/WindowFix/Controls/TaskbarLookEditor.xaml.cs#L48) | 코드 | 간유리처럼 뿌옇고 은은하게 비쳐 보여요. |
+| [TaskbarLookEditor.xaml.cs:49](../src/WindowFix/Controls/TaskbarLookEditor.xaml.cs#L49) | 코드 | 뒤가 그대로 비쳐 보여요. |
+| [TaskbarLookEditor.xaml.cs:55](../src/WindowFix/Controls/TaskbarLookEditor.xaml.cs#L55) | 코드 | Windows 투명 효과가 꺼져 있어서 흐려지지 않고 [투명]과 똑같이 보여요. 설정에서 투명 효과를 켜면 흐려져요. |
+| [TaskbarLookEditor.xaml.cs:56](../src/WindowFix/Controls/TaskbarLookEditor.xaml.cs#L56) | 코드 | Windows 투명 효과가 꺼져 있어서 흐려지지 않고 단색으로 보여요. 설정에서 투명 효과를 켜면 흐려져요. |
+| [TaskbarLookEditor.xaml:38](../src/WindowFix/Controls/TaskbarLookEditor.xaml#L38) | 버튼/글자 | Windows 설정 열기 |
+| [TaskbarLookEditor.xaml.cs:79](../src/WindowFix/Controls/TaskbarLookEditor.xaml.cs#L79) | 코드 | 펼쳐 둔 동안 작업표시줄에 미리 보여 줘요. |
+| [TaskbarLookEditor.xaml.cs:80](../src/WindowFix/Controls/TaskbarLookEditor.xaml.cs#L80) | 코드 | 펼쳐 둔 동안 작업표시줄에 미리 보여 줘요. 실제로 쓰려면 오른쪽 스위치를 켜세요. |
+| [TaskbarLookEditor.xaml:44](../src/WindowFix/Controls/TaskbarLookEditor.xaml#L44) | 글자 | 색 |
+| [TaskbarLookEditor.xaml:48](../src/WindowFix/Controls/TaskbarLookEditor.xaml#L48) | 버튼/글자 | 색 고르기 |
+| [TaskbarLookEditor.xaml:59](../src/WindowFix/Controls/TaskbarLookEditor.xaml#L59) | 글자 | 진하기가 0%라서 고른 색이 안 보여요. 아래에서 진하기를 올려 보세요. |
+| [TaskbarLookEditor.xaml:64](../src/WindowFix/Controls/TaskbarLookEditor.xaml#L64) | 글자 | 진하기 |
+| [TaskbarLookEditor.xaml:72](../src/WindowFix/Controls/TaskbarLookEditor.xaml#L72) | 버튼/글자 | 위쪽 얇은 선 보이기 |
 | [ColorPicker.xaml:73](../src/WindowFix/Controls/ColorPicker.xaml#L73) | 화면 읽기 프로그램용 | 색의 선명함과 밝기 |
 | [ColorPicker.xaml:100](../src/WindowFix/Controls/ColorPicker.xaml#L100) | 화면 읽기 프로그램용 | 색상 |
 | [ColorPicker.xaml:104](../src/WindowFix/Controls/ColorPicker.xaml#L104) | 글자 | 자주 쓰는 색 |
@@ -125,11 +128,11 @@
 | [ColorPicker.xaml.cs:20](../src/WindowFix/Controls/ColorPicker.xaml.cs#L20) | 마우스 올렸을 때 설명 | 초록 |
 | [ColorPicker.xaml.cs:20](../src/WindowFix/Controls/ColorPicker.xaml.cs#L20) | 마우스 올렸을 때 설명 | 주황 |
 | [ColorPicker.xaml.cs:20](../src/WindowFix/Controls/ColorPicker.xaml.cs#L20) | 마우스 올렸을 때 설명 | 분홍 |
-| [TaskbarFeature.cs:78](../src/WindowFix/TaskbarFeature.cs#L78) | 코드 | 윈도우 11 22H2 이상에서 쓸 수 있어요. |
-| [TaskbarFeature.cs:79](../src/WindowFix/TaskbarFeature.cs#L79) | 코드 | TranslucentTB가 켜져 있어요. TranslucentTB를 끈 뒤 이 스위치를 다시 켜 주세요. |
-| [TaskbarFeature.cs:80](../src/WindowFix/TaskbarFeature.cs#L80) | 코드 | 컴퓨터를 다시 시작하면 적용돼요. |
-| [TaskbarFeature.cs:81](../src/WindowFix/TaskbarFeature.cs#L81) | 코드 | 작업표시줄을 바꾸지 못해서 껐어요. 다시 켜 보고, 계속 안 되면 컴퓨터를 다시 시작해 주세요. |
-| [TaskbarFeature.cs:82](../src/WindowFix/TaskbarFeature.cs#L82) | 코드 | Windows 투명 효과가 꺼져 있어서 단색으로 보여요. Windows 설정 > 개인 설정 > 색에서 켤 수 있어요. |
+| [TaskbarFeature.cs:82](../src/WindowFix/TaskbarFeature.cs#L82) | 코드 | 윈도우 11 22H2 이상에서 쓸 수 있어요. |
+| [TaskbarFeature.cs:83](../src/WindowFix/TaskbarFeature.cs#L83) | 코드 | TranslucentTB가 켜져 있어요. TranslucentTB를 끈 뒤 이 스위치를 다시 켜 주세요. |
+| [TaskbarFeature.cs:84](../src/WindowFix/TaskbarFeature.cs#L84) | 코드 | 컴퓨터를 다시 시작하면 적용돼요. |
+| [TaskbarFeature.cs:85](../src/WindowFix/TaskbarFeature.cs#L85) | 코드 | 작업표시줄을 바꾸지 못해서 껐어요. 다시 켜 보고, 계속 안 되면 컴퓨터를 다시 시작해 주세요. |
+| [TaskbarFeature.cs:86](../src/WindowFix/TaskbarFeature.cs#L86) | 코드 | Windows 투명 효과가 꺼져 있어서 흐림과 아크릴을 쓸 수 없어요. Windows 설정 > 개인 설정 > 색에서 켤 수 있어요. |
 | [MainWindow.xaml.cs:44](../src/WindowFix/MainWindow.xaml.cs#L44) | 코드 | 단, |
 | [MainWindow.xaml.cs:44](../src/WindowFix/MainWindow.xaml.cs#L44) | 코드 | 못 |
 | [MainWindow.xaml.cs:44](../src/WindowFix/MainWindow.xaml.cs#L44) | 코드 | 취소 |

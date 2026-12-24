@@ -32,6 +32,11 @@
                 </WrapPanel>
             </Border>
             <TextBlock x:Name="StyleHint" Style="{StaticResource Hint}" Margin="2,5,0,0" />
+            <!-- Instead of the hint above while Windows can't blur anything -->
+            <StackPanel x:Name="GlassNotice" Margin="2,6,0,0" Visibility="Collapsed">
+                <TextBlock x:Name="GlassNoticeText" Style="{StaticResource Label}" TextWrapping="Wrap" />
+                <Button Content="Windows 설정 열기" Click="OnWindowsSettings" HorizontalAlignment="Left" Padding="9,5" Margin="0,7,0,2" />
+            </StackPanel>
         </StackPanel>
 
         <StackPanel x:Name="ColorRow" Grid.Row="2" Grid.ColumnSpan="2" Margin="0,10,0,0">

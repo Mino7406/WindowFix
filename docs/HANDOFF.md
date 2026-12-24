@@ -15,6 +15,9 @@
 4. ~~`main`에 병합~~ 끝남 (2026-12-24, 사용자 지시)
 5. ~~릴리스 `v1.1.0`~~ 끝남 (2026-12-24, 사용자 지시)
 
+v1.1.1 (2026-12-24, 사용자 지시로 `main`에 병합하고 릴리스):
+- 사무실 PC에서 "최대화했을 때 흐림이 안 된다"는 신고 → 버그가 아니라 Windows "투명 효과"가 꺼져 있었다. 그때 진하기 0%인 흐림·아크릴은 [투명]과 똑같이 보인다. 카드 맨 위 안내만으로는 알아채기 어려워서 모양 버튼 바로 밑에 안내와 [Windows 설정 열기] 버튼을 넣었다(`TaskbarTheme.LossOf`). 버튼이 색 설정을 여는 것은 일반 권한에서 확인했고, 관리자 권한으로 실행 중일 때와 투명 효과를 켰을 때 사무실 PC에서 실제로 흐려지는지는 확인하지 못했다(점검표 25번).
+
 ### 코드 리뷰에서 고친 것
 모두 실패하는 테스트를 먼저 쓰고 고쳤다. 실제 탐색기에서 확인한 것은 시험 목록의 결과 칸을 본다. `TaskbarFeature`와 `AppHost`의 연결 부분에는 여전히 자동 테스트가 없다.
 - A. 투명 작업표시줄만 켠 사람의 창이 부팅 때 움직이던 것 → `StartupSequence.PresetToRestore`: 창 고정이나 시작 배치가 켜져 있을 때만 복원.
@@ -55,10 +58,10 @@
 git clone https://github.com/Mino7406/WindowFix.git
 ```
 - .NET 10 SDK 필요: `winget install Microsoft.DotNet.SDK.10` (설치 전 사용자에게 확인). PATH에 없으면 `C:\Program Files\dotnet\dotnet.exe`.
-- 테스트: `dotnet test` (현재 324개 전부 통과. 통합 테스트는 실제 창을 잠깐 띄움)
+- 테스트: `dotnet test` (현재 332개 전부 통과. 통합 테스트는 실제 창을 잠깐 띄움)
 - 실행(개발): `dotnet run --project src/WindowFix`
 - 배포 exe: `dotnet publish src/WindowFix -c Release -r win-x64 -o publish` → `publish/WindowFix.exe` 하나(자체 포함, 약 157MB. 메모리를 96 → 39.5MB로 줄이려고 압축을 끔, 2026-12-23 사용자 결정. 다시 켤 때는 약 0.17초 빠르고, 디스크에서 새로 읽을 때는 약 0.28초 느림)
-  - 화면 문구 목록: `docs/ui-text.md` (문구 189개, 파일:줄 링크. 문구를 바꾼 뒤에는 다시 뽑아 줄 것)
+  - 화면 문구 목록: `docs/ui-text.md` (문구 239개, 파일:줄 링크. 문구를 바꾼 뒤에는 다시 뽑아 줄 것)
   - **WindowFix가 실행 중이면 exe가 잠겨서 publish 실패.** 고정이 켜져 있으면 창을 닫아도 백그라운드에 남는다(정상 동작). 사용자 허락을 받고 프로세스를 종료한 뒤 publish, 끝나면 다시 실행해 줄 것.
 
 ## 3. 구조

@@ -18,6 +18,23 @@ public sealed class TaskbarAppearanceTests
         Assert.Equal(new TaskbarAppearance(effect, tint, HideTopLine: false), a);
     }
 
+    [Theory]
+    [InlineData(TaskbarStyle.Normal, 0x00000000u, GlassLoss.None)]
+    [InlineData(TaskbarStyle.Opaque, 0x00102030u, GlassLoss.None)]
+    [InlineData(TaskbarStyle.Clear, 0x00000000u, GlassLoss.None)]
+    [InlineData(TaskbarStyle.Clear, 0x40102030u, GlassLoss.None)]
+    [InlineData(TaskbarStyle.Blur, 0x00102030u, GlassLoss.Invisible)] // looks exactly like "Clear" at 0%
+    [InlineData(TaskbarStyle.Blur, 0x01102030u, GlassLoss.PlainColor)]
+    [InlineData(TaskbarStyle.Acrylic, 0x00102030u, GlassLoss.Invisible)]
+    [InlineData(TaskbarStyle.Acrylic, 0xFF102030u, GlassLoss.PlainColor)]
+    public void LossOf_TellsWhatIsLeftOfGlassWithoutTransparencyEffects(TaskbarStyle style, uint argb, GlassLoss withoutEffects)
+    {
+        var look = new TaskbarLook { Style = style, Argb = argb };
+
+        Assert.Equal(withoutEffects, TaskbarTheme.LossOf(look, transparencyEnabled: false));
+        Assert.Equal(GlassLoss.None, TaskbarTheme.LossOf(look, transparencyEnabled: true));
+    }
+
     [Fact]
     public void Looks_ForEveryState_AreSeparate_AndCopyIsIndependent()
     {
