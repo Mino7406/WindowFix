@@ -21,8 +21,9 @@ namespace WindowFix.Core.Taskbar;
 /// </remarks>
 internal sealed class WindowsTaskbarSensor(Action<string>? log = null) : ITaskbarSensor
 {
-    private const int GapMs = 80;
-    private const int BatchMs = 50;
+    private const int GapMs = 30;
+    private const int SettleMs = 80;
+    private const int BatchMs = 20;
 
     private readonly System.Threading.Lock _gate = new();
     private readonly AutoResetEvent _wake = new(false);
@@ -50,7 +51,9 @@ internal sealed class WindowsTaskbarSensor(Action<string>? log = null) : ITaskba
             else if (asked != default)
             {
                 _running = true;
-                new Thread(Run) { IsBackground = true, Name = "WindowFix taskbar sensor" }.Start();
+                // It works for about 2 ms per look, but just when a program opens a window every core is often busy. With
+                // normal priority it heard about that window up to 0.1 s later.
+                new Thread(Run) { IsBackground = true, Priority = ThreadPriority.Highest, Name = "WindowFix taskbar sensor" }.Start();
             }
         }
     }
@@ -69,7 +72,7 @@ internal sealed class WindowsTaskbarSensor(Action<string>? log = null) : ITaskba
         try
         {
             int seen = 0;
-            var pacer = new ReadPacer(GapMs);
+            var pacer = new ReadPacer(GapMs, SettleMs);
             while (true)
             {
                 (TaskbarWatch What, nint Taskbar) asked;
@@ -211,7 +214,7 @@ internal sealed class WindowsTaskbarSensor(Action<string>? log = null) : ITaskba
 
         /// <summary>
         /// Until an event, <paramref name="wake"/> or the given time (null = forever). Events that come right after the last
-        /// ones wait up to <see cref="BatchMs"/> to be handled together, so a moving mouse wakes this thread at most 20 times
+        /// ones wait up to <see cref="BatchMs"/> to be handled together, so a moving mouse wakes this thread at most 50 times
         /// a second; the first event after a pause is handled at once.
         /// </summary>
         public void Sleep(WaitHandle wake, int? ms)

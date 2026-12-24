@@ -10,6 +10,18 @@ public sealed class WindowsTaskbarSensorTests
     private static extern nint FindWindow(string className, string? title);
 
     [Fact]
+    public async Task Changed_ComesFromAThreadAheadOfBusyPrograms()
+    {
+        var priority = new TaskCompletionSource<ThreadPriority>();
+        using var sensor = new WindowsTaskbarSensor();
+        sensor.Changed += _ => priority.TrySetResult(Thread.CurrentThread.Priority);
+
+        sensor.Watch(TaskbarWatch.BatterySaver, FindWindow("Shell_TrayWnd", null));
+
+        Assert.Equal(ThreadPriority.Highest, await priority.Task.WaitAsync(TimeSpan.FromSeconds(5)));
+    }
+
+    [Fact]
     public void Watch_StoppedAndAskedForTheSameRightAway_ReportsAgain()
     {
         // Switching the feature off and on: the controller has forgotten the situation and needs it once more.

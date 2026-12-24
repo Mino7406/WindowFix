@@ -185,7 +185,9 @@ public sealed class TaskbarController : ITaskbarController
     {
         if (_running) return;
         _running = true;
-        _ = Task.Run(WorkAsync);
+        // Not on the thread pool: while a program starts and keeps every core busy, that took up to 0.1 s to begin, and the
+        // taskbar changed visibly later than the window. The work itself is a message or two to Explorer.
+        new Thread(() => _ = WorkAsync()) { IsBackground = true, Priority = ThreadPriority.Highest, Name = "WindowFix taskbar worker" }.Start();
     }
 
     /// <summary>Something newer replaced the running job. Call with _gate held.</summary>

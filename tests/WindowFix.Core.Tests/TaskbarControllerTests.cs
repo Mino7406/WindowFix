@@ -629,6 +629,20 @@ public sealed class TaskbarControllerTests : IDisposable
     }
 
     [Fact]
+    public async Task Situation_IsFollowedAheadOfBusyPrograms()
+    {
+        // A program that opens a window often keeps every core busy just then. With normal priority the taskbar changed
+        // up to 0.1 s later (measured while Chrome started).
+        await ApplySituations();
+        var priority = new TaskCompletionSource<ThreadPriority>();
+        _engine.OnApplyTo = (_, _) => { priority.TrySetResult(Thread.CurrentThread.Priority); return FakeTaskbarEngine.Ok; };
+
+        _sensor.Raise((Main, Maximized), (Second, Nothing));
+
+        Assert.Equal(ThreadPriority.Highest, await priority.Task.WaitAsync(Safety));
+    }
+
+    [Fact]
     public async Task Situation_SameLook_DoesNotCallTheEngine()
     {
         await ApplySituations();

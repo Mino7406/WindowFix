@@ -165,10 +165,10 @@ internal sealed class ReadingFilter
 
 /// <summary>
 /// Decides when to look again after an event: at once if nothing was read lately, never more often than every
-/// <paramref name="gapMs"/>, and always once more after the last event, because some events come before the window has
-/// reached its new state. Without events it asks for nothing, so the thread sleeps. Times are milliseconds.
+/// <paramref name="gapMs"/>, and always once more <paramref name="settleMs"/> after the last event, because some events
+/// come before the window has reached its new state. Without events it asks for nothing, so the thread sleeps. Times are milliseconds.
 /// </summary>
-internal sealed class ReadPacer(int gapMs)
+internal sealed class ReadPacer(int gapMs, int settleMs)
 {
     private long? _lastRead;
     private long? _due;
@@ -177,7 +177,8 @@ internal sealed class ReadPacer(int gapMs)
     public void Event(long now)
     {
         _settle = true;
-        _due ??= _lastRead is { } last ? Math.Max(now, last + gapMs) : now;
+        long soonest = _lastRead is { } last ? Math.Max(now, last + gapMs) : now;
+        _due = Math.Min(_due ?? soonest, soonest); // don't wait until the event before has settled
     }
 
     /// <summary>Milliseconds until the next look, or null = sleep until an event.</summary>
@@ -186,7 +187,7 @@ internal sealed class ReadPacer(int gapMs)
     public void Read(long now)
     {
         _lastRead = now;
-        _due = _settle ? now + gapMs : null;
+        _due = _settle ? now + settleMs : null;
         _settle = false;
     }
 }

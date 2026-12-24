@@ -229,7 +229,7 @@ public sealed class TaskbarSituationTests
     [Fact]
     public void Pacer_FirstEvent_LooksAtOnceAndOnceMoreAfterSettling()
     {
-        var p = new ReadPacer(80);
+        var p = new ReadPacer(gapMs: 30, settleMs: 80);
         Assert.Null(p.DueIn(1000));
 
         p.Event(1000);
@@ -241,10 +241,26 @@ public sealed class TaskbarSituationTests
         Assert.Null(p.DueIn(1080)); // asleep again
     }
 
+    [Theory]
+    [InlineData(1010, 20)] // right after a look: as soon as the gap allows
+    [InlineData(1050, 0)] // the gap is over: at once, not only when the first event has settled
+    public void Pacer_EventWhileSettling_DoesNotWaitForTheSettling(long at, int dueIn)
+    {
+        var p = new ReadPacer(gapMs: 30, settleMs: 80);
+        p.Event(1000);
+        p.Read(1000);
+
+        p.Event(at);
+
+        Assert.Equal(dueIn, p.DueIn(at));
+        p.Read(at + dueIn);
+        Assert.Equal(80, p.DueIn(at + dueIn)); // this one settles as well
+    }
+
     [Fact]
     public void Pacer_EventStorm_LooksAtMostOncePerGapAndAlwaysAfterTheLastEvent()
     {
-        var p = new ReadPacer(80);
+        var p = new ReadPacer(gapMs: 30, settleMs: 80);
         int reads = 0;
         long lastRead = 0, now = 0;
         for (; now < 1000; now++)
@@ -255,7 +271,7 @@ public sealed class TaskbarSituationTests
         for (; p.DueIn(now) is { } wait; now++)
             if (wait == 0) { p.Read(now); reads++; lastRead = now; }
 
-        Assert.InRange(reads, 2, 15);
-        Assert.InRange(lastRead, 999 + 80, 999 + 160);
+        Assert.InRange(reads, 2, 1000 / 30 + 3);
+        Assert.InRange(lastRead, 999 + 80, 999 + 30 + 80);
     }
 }
