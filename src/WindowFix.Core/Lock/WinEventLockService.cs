@@ -11,12 +11,20 @@ public sealed class WinEventLockService(IWindowSystem ws) : IDisposable
 {
     private static readonly TimeSpan Debounce = TimeSpan.FromMilliseconds(300);
 
+    /// <summary>
+    /// A window that showed up at most this long before a held one closed takes over its place: Discord shows its main
+    /// window first and closes the loading window 0.1 s later. Windows open for longer are left where they are.
+    /// </summary>
+    private const int TakeOverMs = 5000;
+
     private readonly List<nint> _hooks = [];
     // Location changes fire for every mouse-cursor move system-wide; listen only in the processes that own a locked
     // window so WindowFix stays asleep while the user just uses the PC.
     private readonly Dictionary<uint, nint> _locationHooks = [];
     private readonly HashSet<nint> _dragging = [];
     private readonly Dictionary<nint, PendingEval> _pending = [];
+    // Kept when the lock is armed again: the boot restore does that, maybe just between "main window shows" and "loading window closes".
+    private readonly Queue<(nint Hwnd, uint Time)> _recentlyShown = new();
     private WinEventProc? _proc; // kept in a field so the GC never collects the callback
     private SynchronizationContext? _ui;
     private LockTracker? _tracker;
@@ -74,7 +82,7 @@ public sealed class WinEventLockService(IWindowSystem ws) : IDisposable
 
     public void Dispose() => Stop();
 
-    private void OnEvent(nint hook, uint evt, nint hwnd, int idObject, int idChild, uint thread, uint time)
+    internal void OnEvent(nint hook, uint evt, nint hwnd, int idObject, int idChild, uint thread, uint time)
     {
         var tracker = _tracker;
         if (tracker is null || hwnd == 0 || idObject != OBJID_WINDOW || idChild != 0) return;
@@ -94,11 +102,17 @@ public sealed class WinEventLockService(IWindowSystem ws) : IDisposable
                 if (bound && !_dragging.Contains(hwnd)) Schedule(hwnd, shown: false);
                 break;
             case EVENT_OBJECT_SHOW:
-                // tooltips, menus and the like show constantly; ignore them unless something is still unaccounted for
-                if ((bound || tracker.HasUnboundEntries) && GetAncestor(hwnd, GA_ROOT) == hwnd) Schedule(hwnd, shown: true);
+                if (GetAncestor(hwnd, GA_ROOT) != hwnd) break;
+                if (!bound)
+                {
+                    DropOldShown(time);
+                    _recentlyShown.Enqueue((hwnd, time));
+                }
+                // tooltips, menus and the like show constantly; look at them only while something is still unaccounted for
+                if (bound || tracker.HasUnboundEntries) Schedule(hwnd, shown: true);
                 break;
             case EVENT_OBJECT_DESTROY:
-                if (bound) Forget(hwnd);
+                if (bound) Forget(hwnd, time);
                 break;
         }
     }
@@ -131,7 +145,7 @@ public sealed class WinEventLockService(IWindowSystem ws) : IDisposable
         var info = ws.GetWindow(hwnd);
         if (info is null)
         {
-            Forget(hwnd);
+            Forget(hwnd, (uint)Environment.TickCount); // the clock event times are in
             return;
         }
 
@@ -146,13 +160,25 @@ public sealed class WinEventLockService(IWindowSystem ws) : IDisposable
             Schedule(hwnd, shown: false, wait + TimeSpan.FromMilliseconds(100)); // look again once the cooldown ends
     }
 
-    private void Forget(nint hwnd)
+    private void Forget(nint hwnd, uint time)
     {
         bool wasBound = _tracker?.Bound.ContainsKey(hwnd) == true;
         _tracker?.OnDestroyed(hwnd);
         _dragging.Remove(hwnd);
-        if (wasBound) SyncLocationHooks();
         if (_pending.Remove(hwnd, out var p)) p.Timer.Dispose();
+        if (!wasBound) return;
+
+        SyncLocationHooks();
+        // its entry is free again: look once more at the windows passed over while it was taken
+        DropOldShown(time);
+        foreach (var (next, _) in _recentlyShown)
+            if (next != hwnd && !_tracker!.Bound.ContainsKey(next)) Schedule(next, shown: true);
+    }
+
+    /// <summary>Event times wrap around after 49.7 days, hence the signed difference.</summary>
+    private void DropOldShown(uint now)
+    {
+        while (_recentlyShown.TryPeek(out var oldest) && unchecked((int)(now - oldest.Time)) > TakeOverMs) _recentlyShown.Dequeue();
     }
 
     private sealed class PendingEval(Timer timer)
